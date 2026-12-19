@@ -3,33 +3,97 @@
 </p>
 
 <p align="center">
-  <a href="#quick-start">Get started</a> ·
+  <a href="#quick-install">Install</a> ·
   <a href="#providers">Providers</a> ·
   <a href="#what-helix-can-do">Capabilities</a> ·
   <a href="#recurring-jobs">Scheduled jobs</a>
 </p>
 
-## Quick start
+## Quick install
 
-Helix has no third-party Python dependencies. Clone the repository and run the setup wizard:
+Helix is a source-run Python CLI: it does not install a global executable or change your `PATH`. You need Python 3.10 or newer and Git. Helix uses only Python's standard library, so there is no `pip install` step. Hosted models need a provider API key; Ollama can use a local model.
+
+### macOS, Linux, or WSL2
+
+If Python or Git is missing, install them with your platform's package manager. Examples:
+
+```bash
+# macOS with Homebrew
+brew install python git
+
+# Debian / Ubuntu / WSL2
+sudo apt update
+sudo apt install git python3
+```
+
+Check that `python3 --version` is 3.10 or newer, then clone Helix and run setup:
 
 ```bash
 git clone https://github.com/sumaldevservices-alt/Helix.git
 cd Helix
+python3 --version
 python3 -m helix setup
+```
+
+Some older Linux releases ship Python versions below 3.10; install a newer Python release before continuing.
+
+### Windows (PowerShell)
+
+Install [Python 3.10+](https://www.python.org/downloads/windows/) and [Git](https://git-scm.com/download/win) if they are not already installed. Then use the Python launcher:
+
+```powershell
+git clone https://github.com/sumaldevservices-alt/Helix.git
+Set-Location Helix
+py -3 --version
+py -3 -m helix setup
+```
+
+If `py -3` is unavailable, use `python -m helix` when `python --version` reports Python 3.10 or newer.
+
+### Android (Termux)
+
+Termux has no separate Helix installer, but the source can be run where Termux provides Python 3.10+:
+
+```bash
+pkg update
+pkg install git python
+python --version
+git clone https://github.com/sumaldevservices-alt/Helix.git
+cd Helix
+python -m helix setup
+```
+
+Termux is not a separately tested target; shell commands and optional tools depend on the packages installed in your Termux environment.
+
+The setup wizard asks you to choose a provider and model, accepts the API key at a hidden prompt, and verifies the connection before saving settings. Run `setup` again whenever you want to change providers. Helix is distributed as Python source; it does not bundle `uv.exe` or another installer binary, and there is no shell-profile reload step.
+
+### Start a conversation
+
+```bash
 python3 -m helix chat --session project-work
 ```
 
-The setup wizard helps choose a provider and model, accepts API keys through a hidden prompt, checks the connection, and saves settings only after a successful check. Run it again to change providers.
+On Windows PowerShell:
 
-For a one-off request, configure a provider key in your shell and run `ask`:
-
-```bash
-export ANTHROPIC_API_KEY="your-key"
-python3 -m helix ask --workspace . "Summarise this project"
+```powershell
+py -3 -m helix chat --session project-work
 ```
 
-For the full setup walkthrough, provider-key links, and troubleshooting, see [SETUP.md](SETUP.md).
+The current directory is the default workspace for file tools. Start Helix from your project folder, or pass `--workspace "/path/to/project"` to use a different one.
+
+### Try a one-shot request without the wizard
+
+For example, use OpenRouter by setting its key in your shell:
+
+```bash
+export OPENROUTER_API_KEY="your-key"
+python3 -m helix ask \
+  --provider openrouter \
+  --model openai/gpt-4o-mini \
+  "Summarise this project"
+```
+
+In PowerShell, set the key with `$env:OPENROUTER_API_KEY = "your-key"` and run the command with `py -3 -m helix`.
 
 ## What Helix can do
 
@@ -206,7 +270,7 @@ python3 -m helix jobs import ./job-schedules.json
 
 Exports include schedule definitions, not run history or pending retry state. Imports validate definitions and workspace paths, and refuse name conflicts rather than overwriting existing schedules. The workspace paths in the file must exist on the host where schedules are imported.
 
-The scheduler must remain running for jobs to fire. On Linux, run it under a service manager such as systemd to start it after reboot. A systemd example and further operational details are in [SETUP.md](SETUP.md).
+The scheduler must remain running for jobs to fire. On Linux, configure it as a systemd service to start after reboot; on macOS or Windows, use the platform's service manager. The service needs the same provider configuration and a writable Helix home directory as your interactive shell.
 
 ## Configuration
 
@@ -263,6 +327,16 @@ The tests cover provider request and response handling, workspace tools and path
 - Saved sessions are plain JSON and may contain prompts, model replies, tool output, and attached image data. Treat them as private conversation logs.
 - Images are sent to the configured provider as part of the request. Provider data handling depends on your account and that provider's terms.
 - `fetch_url` makes a plain HTTP(S) GET request to the URL you provide.
+
+## Troubleshooting
+
+| Symptom | What to check |
+| --- | --- |
+| `no API key set` | Set the environment variable for your provider, or run `python3 -m helix setup`. |
+| HTTP 401 / authentication failure | Confirm the key belongs to the selected provider; then run `python3 -m helix doctor --ping`. |
+| Unknown model or rejected request | Use a model ID and parameters supported by that provider's endpoint. OpenAI-compatible services can differ. |
+| `python3` not found on Windows | Use `py -3 -m helix ...`, or `python -m helix ...` if Python 3.10+ is your default. |
+| Setup says it needs a terminal | Run `python3 -m helix setup` from an interactive terminal; the key prompt is intentionally hidden. |
 
 ## License
 
