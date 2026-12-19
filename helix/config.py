@@ -62,7 +62,17 @@ class Resolved:
 
 
 def helix_home() -> Path:
-    return Path(os.path.expanduser(os.getenv("HELIX_HOME") or "~/.helix"))
+    """Root data directory: ``HELIX_HOME``, or ``~/.helix``.
+
+    Named profiles live under ``<root>/profiles/<name>`` and are selected with
+    ``HELIX_PROFILE`` or ``helix --profile NAME``; each profile keeps its own
+    config, sessions, memory and skills.
+    """
+    root = Path(os.path.expanduser(os.getenv("HELIX_HOME") or "~/.helix"))
+    profile = (os.getenv("HELIX_PROFILE") or "").strip()
+    if profile and profile != "default":
+        root = root / "profiles" / profile
+    return root
 
 
 def config_path() -> Path:

@@ -7,6 +7,8 @@ to the main agent, keeping the parent's context small.
 
 from __future__ import annotations
 
+import json
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 from helix.agent import Agent, AgentConfig
@@ -20,6 +22,7 @@ DELEGATE_SYSTEM = (
 )
 
 MAX_SUBAGENT_STEPS = 20
+MAX_PARALLEL_SUBAGENTS = 4
 
 
 def run_subagent(
@@ -56,6 +59,48 @@ def run_subagent(
     return text
 
 
+def run_subagents_parallel(
+    provider,
+    workspace: Path,
+    items,
+    *,
+    max_steps: int = 8,
+    max_tokens: int = 2048,
+    allow_shell: bool = False,
+) -> str:
+    """Run up to ``MAX_PARALLEL_SUBAGENTS`` independent tasks at once."""
+    normalized = []
+    for item in items or []:
+        if isinstance(item, str):
+            normalized.append({"task": item, "context": ""})
+        elif isinstance(item, dict) and (item.get("task") or "").strip():
+            normalized.append(item)
+    if not normalized:
+        return "[subagent error] no tasks given"
+    normalized = normalized[:MAX_PARALLEL_SUBAGENTS]
+    with ThreadPoolExecutor(max_workers=len(normalized)) as pool:
+        futures = [
+            pool.submit(
+                run_subagent,
+                provider,
+                workspace,
+                item["task"],
+                context=item.get("context", ""),
+                max_steps=max_steps,
+                max_tokens=max_tokens,
+                allow_shell=allow_shell,
+            )
+            for item in normalized
+        ]
+    reports = []
+    for n, future in enumerate(futures, 1):
+        try:
+            reports.append(f"### Batch {n}\n{future.result()}")
+        except Exception as exc:  # one failure must not sink the batch
+            reports.append(f"### Batch {n}\n[subagent error] {exc}")
+    return "\n\n".join(reports)
+
+
 def register_delegate_tool(
     registry: ToolRegistry,
     provider,
@@ -64,7 +109,8 @@ def register_delegate_tool(
     allow_shell: bool = False,
     max_steps: int = 8,
 ) -> Tool:
-    """Add the ``delegate_task`` tool to *registry*."""
+    """Add the ``delegate_task`` and ``delegate_many`` tools to *registry*."""
+    registry_steps = max(1, min(int(max_steps or 8), MAX_SUBAGENT_STEPS))
 
     def delegate(task: str, context: str = "", max_steps: int = 0) -> str:
         steps = int(max_steps) if max_steps else int(registry_steps)
@@ -77,7 +123,20 @@ def register_delegate_tool(
             allow_shell=allow_shell,
         )
 
-    registry_steps = max(1, min(int(max_steps or 8), MAX_SUBAGENT_STEPS))
+    def delegate_many(tasks) -> str:
+        if isinstance(tasks, str):
+            try:
+                tasks = json.loads(tasks)
+            except json.JSONDecodeError:
+                tasks = [tasks]
+        return run_subagents_parallel(
+            provider,
+            workspace,
+            tasks,
+            max_steps=registry_steps,
+            allow_shell=allow_shell,
+        )
+
     tool = Tool(
         name="delegate_task",
         description=(
@@ -107,4 +166,36 @@ def register_delegate_tool(
         handler=delegate,
     )
     registry.register(tool)
+    registry.register(
+        Tool(
+            name="delegate_many",
+            description=(
+                "Run up to 4 independent sub-agent tasks in parallel, each isolated with "
+                "its own fresh context. Use for broad research or unrelated side jobs that "
+                "would clutter this conversation. Returns every sub-agent's report."
+            ),
+            parameters={
+                "type": "object",
+                "properties": {
+                    "tasks": {
+                        "type": "array",
+                        "description": "Independent tasks to run in parallel (max 4)",
+                        "items": {
+                            "type": "object",
+                            "properties": {
+                                "task": {"type": "string", "description": "Self-contained task"},
+                                "context": {
+                                    "type": "string",
+                                    "description": "Background the sub-agent needs",
+                                },
+                            },
+                            "required": ["task"],
+                        },
+                    },
+                },
+                "required": ["tasks"],
+            },
+            handler=delegate_many,
+        )
+    )
     return tool

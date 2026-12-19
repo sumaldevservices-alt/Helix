@@ -179,7 +179,8 @@ In PowerShell, set the key with `$env:OPENROUTER_API_KEY = "your-key"` and run t
 | Live streaming | Answers stream token by token from OpenAI-compatible, Anthropic and Gemini endpoints (`stream` setting, on by default). |
 | Multiple providers | Built-in options for Anthropic, Gemini, OpenAI, OpenRouter, Groq, Mistral, DeepSeek, xAI, and Ollama, plus other OpenAI-compatible APIs through `custom`. |
 | Workspace tools | Read, write, append, edit (`replace_in_file`), list and search files within the chosen workspace; search the web (`web_search`) and fetch text from HTTP(S) URLs. |
-| Sub-agents | `delegate_task` hands a self-contained side task to an isolated worker loop and returns only its report. |
+| Sub-agents | `delegate_task` hands a self-contained side task to an isolated worker loop and returns only its report; `delegate_many` runs up to four independent tasks in parallel. |
+| Profiles | `helix --profile NAME` (or `HELIX_PROFILE`) keeps a separate config, sessions, memory and skills per profile. |
 | MCP tools | Connect stdio Model Context Protocol servers; their tools appear as `mcp_<server>_<tool>`. |
 | Optional shell | Shell commands are opt-in and approval-gated by default. |
 | Sessions | Save and resume conversations, inspect them, export them, search across them (`helix search` or `/search`), or delete them. |
@@ -370,7 +371,9 @@ The scheduler must remain running for jobs to fire. On Linux, configure it as a 
 
 Answers stream as they arrive for OpenAI-compatible, Anthropic and Gemini providers. Turn streaming off with `helix config set stream false` or `HELIX_STREAM=0` (for example in scripts that parse output).
 
-`delegate_task` lets the agent hand a focused side task to an isolated sub-agent with its own conversation and workspace tools; only the final report returns to the main thread.
+`delegate_task` lets the agent hand a focused side task to an isolated sub-agent with its own conversation and workspace tools; only the final report returns to the main thread. `delegate_many` takes a list of independent tasks and runs up to four of them at once, returning every report.
+
+Named profiles keep separate worlds apart: `helix --profile work chat` uses `~/.helix/profiles/work/` for its config, sessions, memory and skills, while the default profile stays in `~/.helix/`. Set `HELIX_PROFILE=work` to make it the default for a shell.
 
 Connect Model Context Protocol servers over stdio and their tools become regular Helix tools:
 
@@ -453,7 +456,7 @@ Run the offline test suite from the repository root:
 python3 -m unittest discover -s tests -v
 ```
 
-The 118 tests cover provider request and response handling, live SSE streaming over a local HTTP server, workspace tools and path boundaries, agent tool loops, sessions and session search, context compaction, sub-agents, the MCP client, the Telegram gateway loop, the web UI (HTTP routes, SSE chat, sessions, `helix web`), and configuration. They do not make external network requests.
+The 137 tests cover provider request and response handling, live SSE streaming over a local HTTP server, workspace tools and path boundaries, agent tool loops, sessions and session search, context compaction, sub-agents and parallel batches, named profiles, the MCP client, the Telegram gateway loop, the web UI (HTTP routes, SSE chat, sessions, `helix web`), and configuration. They do not make external network requests.
 
 ---
 

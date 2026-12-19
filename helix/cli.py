@@ -1956,6 +1956,10 @@ def main(argv=None) -> int:
         description="Helix — a multi-provider tool-using AI agent for your shell",
     )
     parser.add_argument("--version", action="version", version=f"helix {__version__}")
+    parser.add_argument(
+        "--profile", default=None, metavar="NAME",
+        help="Use a named profile (separate config, sessions, memory and skills)",
+    )
     sub = parser.add_subparsers(dest="command", required=True)
 
     ask = sub.add_parser("ask", help="Ask one question and exit")
@@ -2151,4 +2155,6 @@ def main(argv=None) -> int:
         argv = ["chat" if config_path().is_file() else "setup"]
 
     args = parser.parse_args(argv)
+    if getattr(args, "profile", None):
+        os.environ["HELIX_PROFILE"] = args.profile
     return args.func(args)
