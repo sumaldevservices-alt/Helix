@@ -12,6 +12,20 @@ Helix uses only Python's standard library at runtime. The one-time package insta
 
 ## 2. Get the source and install the command
 
+The fastest way is the one-line installer. It downloads Helix into `~/.helix/app`, adds a `helix` launcher to `~/.helix/bin`, updates your shell `PATH`, and starts the setup wizard. No manual `cd` or `pip install` is needed:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/sumaldevservices-alt/Helix/main/install.sh | bash
+```
+
+On Windows PowerShell:
+
+```powershell
+irm https://raw.githubusercontent.com/sumaldevservices-alt/Helix/main/install.ps1 | iex
+```
+
+If you prefer a manual checkout instead:
+
 ```bash
 git clone https://github.com/sumaldevservices-alt/Helix.git
 cd Helix
@@ -21,7 +35,7 @@ helix --version
 helix
 ```
 
-The first bare `helix` command opens setup. After you configure a provider, bare `helix` starts chat; use `helix setup` to change providers later. On Windows, use `py -3 -m pip install --user .` for the install step. If the command is not found, add Python's user scripts directory to `PATH` and reopen the terminal. The current directory is Helix's default workspace: file tools stay inside that directory. To work on another folder, pass `--workspace /path/to/project`.
+The first bare `helix` command opens setup. After you configure a provider, bare `helix` starts chat; use `helix setup` to change providers later. Update an installer-managed copy at any time with `helix update`. If the command is not found, open a new terminal (the installer edits your shell rc file) or add Python's user scripts directory to `PATH`. The current directory is Helix's default workspace: file tools stay inside that directory. To work on another folder, pass `--workspace /path/to/project`.
 
 ## 3. Choose and configure a provider
 
@@ -130,6 +144,27 @@ helix skills discard NAME
 ```
 
 Drafts are validated before saving, when reviewed, and again before activation. A replacement never happens without the explicit `--replace` flag.
+
+### Stream answers, delegate work, connect MCP and search sessions
+
+Answers stream live by default. Disable it with `helix config set stream false` or `HELIX_STREAM=0`.
+
+While chatting, `/search QUERY` searches saved sessions and `/compact` summarizes older messages when the conversation gets long. `delegate_task` lets the model hand a focused side task to an isolated sub-agent. The agent can also use `web_search` and `replace_in_file` alongside the file tools.
+
+Connect stdio MCP servers so their tools show up as `mcp_<server>_<tool>`:
+
+```bash
+helix mcp add fs npx -y @modelcontextprotocol/server-filesystem /tmp/demo
+helix mcp
+helix mcp remove fs
+```
+
+Run Helix from Telegram (long polling, one saved session per chat):
+
+```bash
+export TELEGRAM_BOT_TOKEN="123456:ABC..."
+helix gateway telegram
+```
 
 ### Schedule recurring jobs
 

@@ -17,15 +17,17 @@ from helix.providers.base import (
 class GeminiProvider(BaseProvider):
     name = "gemini"
 
-    def complete(
+    def _url(self, method: str = "generateContent") -> str:
+        base = self.base_url or "https://generativelanguage.googleapis.com"
+        return f"{base}/v1beta/models/{self.model}:{method}?key={self.api_key}"
+
+    def _payload(
         self,
         messages: List[Message],
-        system: str = "",
-        tools: Optional[List[Dict[str, Any]]] = None,
-        max_tokens: Optional[int] = None,
-    ) -> Turn:
-        base = self.base_url or "https://generativelanguage.googleapis.com"
-        url = f"{base}/v1beta/models/{self.model}:generateContent?key={self.api_key}"
+        system: str,
+        tools: Optional[List[Dict[str, Any]]],
+        max_tokens: Optional[int],
+    ) -> Dict[str, Any]:
         payload: Dict[str, Any] = {"contents": self._build_contents(messages)}
         if system:
             payload["systemInstruction"] = {"parts": [{"text": system}]}
@@ -49,7 +51,76 @@ class GeminiProvider(BaseProvider):
         if self.temperature is not None:
             generation["temperature"] = self.temperature
         payload["generationConfig"] = generation
-        return self._parse(self._post_json(url, {}, payload))
+        return payload
+
+    def complete(
+        self,
+        messages: List[Message],
+        system: str = "",
+        tools: Optional[List[Dict[str, Any]]] = None,
+        max_tokens: Optional[int] = None,
+    ) -> Turn:
+        payload = self._payload(messages, system, tools, max_tokens)
+        return self._parse(self._post_json(self._url(), {}, payload))
+
+    def stream(
+        self,
+        messages: List[Message],
+        system: str = "",
+        tools: Optional[List[Dict[str, Any]]] = None,
+        max_tokens: Optional[int] = None,
+        on_text=None,
+    ) -> Turn:
+        payload = self._payload(messages, system, tools, max_tokens)
+        text_parts: List[str] = []
+        tool_calls: List[ToolCall] = []
+        finish = None
+        usage: Dict[str, Any] = {}
+
+        def on_event(chunk: Dict[str, Any]) -> None:
+            nonlocal finish, usage
+            if isinstance(chunk.get("usageMetadata"), dict):
+                usage = dict(chunk["usageMetadata"])
+            for candidate in chunk.get("candidates") or []:
+                if not isinstance(candidate, dict):
+                    continue
+                parts = (candidate.get("content") or {}).get("parts") or []
+                for part in parts:
+                    if not isinstance(part, dict):
+                        continue
+                    text = part.get("text")
+                    if isinstance(text, str) and text:
+                        text_parts.append(text)
+                        if on_text is not None:
+                            on_text(text)
+                    function_call = part.get("functionCall")
+                    if isinstance(function_call, dict):
+                        args = function_call.get("args") or {}
+                        if not isinstance(args, dict):
+                            args = {}
+                        tool_calls.append(
+                            ToolCall(
+                                id=f"gemini_{len(tool_calls)}_{function_call.get('name', '')}",
+                                name=str(function_call.get("name") or ""),
+                                arguments=args,
+                            )
+                        )
+                if candidate.get("finishReason"):
+                    finish = candidate["finishReason"]
+
+        self._stream_sse(self._url("streamGenerateContent") + "&alt=sse", {}, payload, on_event)
+        if tool_calls:
+            stop = "tool_use"
+        elif finish == "MAX_TOKENS":
+            stop = "max_tokens"
+        else:
+            stop = "end_turn"
+        return Turn(
+            text="".join(text_parts),
+            tool_calls=tool_calls,
+            stop_reason=stop,
+            usage=usage,
+        )
 
     @staticmethod
     def _build_contents(messages: List[Message]) -> List[Dict[str, Any]]:

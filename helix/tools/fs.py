@@ -47,6 +47,35 @@ def append_file(workspace: Path, path: str, content: str) -> str:
     return f"appended {len(content)} characters to {path}"
 
 
+def replace_in_file(
+    workspace: Path,
+    path: str,
+    old: str,
+    new: str,
+    replace_all: bool = False,
+) -> str:
+    """Replace an exact snippet in a workspace file (like a patch)."""
+    if not old:
+        raise ToolError("old text must not be empty")
+    target = safe_path(workspace, path)
+    if not target.exists():
+        raise ToolError(f"file not found: {path}")
+    if target.is_dir():
+        raise ToolError(f"is a directory: {path}")
+    text = target.read_text(encoding="utf-8", errors="replace")
+    count = text.count(old)
+    if count == 0:
+        raise ToolError(f"text not found in {path}: {old[:80]!r}")
+    if count > 1 and not replace_all:
+        raise ToolError(
+            f"text occurs {count} times in {path}; pass replace_all=true or a longer match"
+        )
+    updated = text.replace(old, new) if replace_all else text.replace(old, new, 1)
+    target.write_text(updated, encoding="utf-8")
+    replaced = count if replace_all else 1
+    return f"replaced {replaced} occurrence(s) in {path}"
+
+
 def list_dir(workspace: Path, path: str = ".") -> str:
     target = safe_path(workspace, path)
     if target.is_file():

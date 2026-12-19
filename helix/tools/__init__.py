@@ -157,6 +157,30 @@ class ToolRegistry:
         )
         self.register(
             Tool(
+                name="replace_in_file",
+                description=(
+                    "Replace an exact text snippet inside a workspace file. "
+                    "Use it to edit existing files; fails if the snippet is missing or ambiguous."
+                ),
+                parameters=_schema(
+                    {
+                        "path": {"type": "string", "description": "Path inside the workspace"},
+                        "old": {"type": "string", "description": "Exact text to replace"},
+                        "new": {"type": "string", "description": "Replacement text"},
+                        "replace_all": {
+                            "type": "boolean",
+                            "description": "Replace every occurrence (default false)",
+                        },
+                    },
+                    ["path", "old", "new"],
+                ),
+                handler=lambda path, old, new, replace_all=False: fs.replace_in_file(
+                    workspace, path, old, new, replace_all
+                ),
+            )
+        )
+        self.register(
+            Tool(
                 name="fetch_url",
                 description="Fetch a http(s) URL and return its text body (up to 20000 chars).",
                 parameters=_schema(
@@ -172,6 +196,25 @@ class ToolRegistry:
                 handler=lambda url, max_chars=web.MAX_CHARS: web.fetch_url(url, max_chars),
             )
         )
+        self.register(
+            Tool(
+                name="web_search",
+                description=(
+                    "Search the web with DuckDuckGo and return numbered titles, URLs and snippets."
+                ),
+                parameters=_schema(
+                    {
+                        "query": {"type": "string", "description": "Search query"},
+                        "max_results": {
+                            "type": "integer",
+                            "description": "Number of results (1-10, default 5)",
+                        },
+                    },
+                    ["query"],
+                ),
+                handler=lambda query, max_results=5: web.search_web(query, max_results),
+            )
+        )
 
     def _register_skills(self, skills: List[Any]) -> None:
         if not skills:
@@ -183,7 +226,7 @@ class ToolRegistry:
             if skill is None:
                 available = ", ".join(sorted(by_name)) or "none"
                 raise fs.ToolError(
-                    f"unknown skill: {name}. Available skills: {available}"
+                    f"unknown skill: {name}. available skills: {available}"
                 )
             return (
                 f"SKILL: {skill.name}\n{skill.description}\n\n{skill.body}\n\n"

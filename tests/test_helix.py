@@ -185,16 +185,27 @@ class TerminalUITest(unittest.TestCase):
         output = io.StringIO()
         theme = cli.ui.Theme(enabled=False)
         with redirect_stdout(output):
-            cli.ui.print_assistant("Hello", animate=False, theme=theme)
-            cli.ui.print_tool_call("read_file", {"path": "a.txt"}, theme)
-            cli.ui.print_tool_result("file contents", False, theme, "read_file")
+            cli.ui.print_assistant("Hello **world**", animate=False, theme=theme)
+            cli.ui.print_tool_call("read_file", {"path": "a.txt"}, theme, key="call-1")
+            cli.ui.print_tool_result(
+                "file contents", False, theme, "read_file",
+                arguments={"path": "a.txt"}, key="call-1",
+            )
+            cli.ui.print_tool_call("run_command", {"command": "false"}, theme, key="call-2")
+            cli.ui.print_tool_result(
+                "exit code 1\nboom", True, theme, "run_command",
+                arguments={"command": "false"}, key="call-2",
+            )
 
         rendered = output.getvalue()
-        self.assertIn("╭─ ✧ HELIX", rendered)
-        self.assertIn("╰─", rendered)
-        self.assertIn("tool · read_file", rendered)
-        self.assertIn("✓ complete · read_file", rendered)
-        self.assertIn("file contents", rendered)
+        self.assertIn("☤ Helix", rendered)
+        self.assertIn("─" * 40, rendered)
+        self.assertIn("Hello world", rendered)
+        self.assertIn("📖 Read a.txt", rendered)
+        self.assertIn("✗ Run false", rendered)
+        self.assertIn("[exit code 1]", rendered)
+        self.assertIn("boom", rendered)
+        self.assertNotIn("**", rendered)
 
 
 class OpenAICompatTest(unittest.TestCase):
@@ -946,10 +957,10 @@ class SkillLibraryTest(unittest.TestCase):
             args = Mock(
                 workspace=str(self.workspace),
                 skills_command=command,
-                name=name,
                 bundle=bundle,
                 description="",
             )
+            args.name = name
             with (
                 patch("helix.cli.helix_home", return_value=self.home),
                 redirect_stdout(output),
@@ -1465,7 +1476,9 @@ class JobsTest(unittest.TestCase):
                 "name": "weekly-review",
                 "prompt": "Review the workspace",
                 "workspace": str(self.workspace.resolve()),
+                "one_time": False,
                 "every": "1d",
+                "at": None,
                 "max_retries": 2,
                 "retry_backoff": "30s",
                 "timeout": "5m",
@@ -2168,6 +2181,69 @@ class BareCommandTest(unittest.TestCase):
             ):
                 self.assertEqual(cli.main([]), 0)
         chat.assert_called_once()
+
+
+class HermesStyleUITest(unittest.TestCase):
+    def test_markdown_rendering_strips_markers_and_formats_blocks(self):
+        theme = cli.ui.Theme(enabled=False)
+        rendered = "\n".join(
+            cli.ui.render_markdown(
+                "# Title\n\n- one **two** `three`\n\n```python\nx = 1\n```\n", 60, theme
+            )
+        )
+        self.assertIn("Title", rendered)
+        self.assertIn("• one two three", rendered)
+        self.assertNotIn("**", rendered)
+        self.assertNotIn("`", rendered)
+        self.assertIn("│ x = 1", rendered)
+
+    def test_file_mentions_attach_workspace_content(self):
+        with tempfile.TemporaryDirectory() as folder:
+            workspace = Path(folder)
+            (workspace / "notes.txt").write_text("secret notes", encoding="utf-8")
+            expanded = cli._expand_file_mentions("read @notes.txt please", workspace)
+            self.assertIn("Attached file: notes.txt", expanded)
+            self.assertIn("secret notes", expanded)
+            self.assertEqual(
+                cli._expand_file_mentions("mail me@example.com", workspace),
+                "mail me@example.com",
+            )
+
+    def test_welcome_renders_panel_with_tools_skills_and_aligned_borders(self):
+        output = io.StringIO()
+        with (
+            redirect_stdout(output),
+            patch("helix.ui.terminal_width", return_value=100),
+        ):
+            cli.ui.welcome(
+                "anthropic", "claude-sonnet-4", Path("/tmp/demo"), None,
+                ["read_file", "write_file", "fetch_url"], ["code-review"],
+                "1.0.0", cli.ui.Theme(enabled=False),
+            )
+        rendered = output.getvalue()
+        self.assertIn("Helix Agent v1.0.0", rendered)
+        self.assertIn("☤", rendered)
+        self.assertIn("read_file", rendered)
+        self.assertIn("code-review", rendered)
+        box_rows = [
+            line for line in rendered.splitlines()
+            if line.startswith(("╭", "│", "╰"))
+        ]
+        self.assertGreater(len(box_rows), 5)
+        self.assertEqual(len({len(line) for line in box_rows}), 1)
+
+    def test_update_without_installer_checkout_reports_error(self):
+        with tempfile.TemporaryDirectory() as folder:
+            output = io.StringIO()
+            errors = io.StringIO()
+            with (
+                patch("helix.cli.helix_home", return_value=Path(folder)),
+                redirect_stdout(output),
+                redirect_stderr(errors),
+            ):
+                result = cli.cmd_update(Mock(branch=None))
+        self.assertEqual(result, 1)
+        self.assertIn("no installer-managed", errors.getvalue())
 
 
 if __name__ == "__main__":

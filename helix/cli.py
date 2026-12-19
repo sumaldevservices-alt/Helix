@@ -6,14 +6,18 @@ import argparse
 import getpass
 import json
 import os
+import re
+import shutil
 import signal
+import subprocess
 import sys
+import time
 from datetime import datetime
 from pathlib import Path
 from typing import List, Optional
 
 from helix import __version__, ui
-from helix.agent import Agent, AgentConfig
+from helix.agent import Agent, AgentConfig, compact_history
 from helix.config import (
     CONFIG_KEYS,
     DEFAULT_SYSTEM,
@@ -28,12 +32,15 @@ from helix.config import (
     save_settings,
     sessions_dir,
 )
+from helix.gateway import ChatResponder, TelegramClient, TelegramError, run_telegram
 from helix.images import load_images
 from helix.jobs import JobError, JobRunner, JobStore, format_interval, parse_interval, run_scheduler
+from helix.mcp import mcp_tool_summary, register_mcp_tools
 from helix.memory import Memory
 from helix.prompt import build_system
 from helix.providers import PRESETS, Message, ProviderError, normalize_provider
 from helix.sessions import SessionError, SessionStore, message_to_dict
+from helix.subagents import register_delegate_tool
 from helix.skill_library import SKILL_BUNDLES, SKILL_LIBRARY
 from helix.skills import (
     approve_skill_draft,
@@ -46,11 +53,14 @@ from helix.skills import (
     save_skill_draft,
     validate_skill_text,
 )
-from helix.tools import ToolRegistry
+from helix.tools import ToolRegistry, fs, shell
 
 HELP_LINES = [
     "/tools             list the tools the agent can call",
     "/skills            list installed skills (SKILL.md)",
+    "/memory            show saved MEMORY.md and USER.md notes",
+    "/search QUERY      search your saved sessions",
+    "/compact           summarize older messages to free context",
     "/undo              remove the last prompt and its replies",
     "/retry             re-run the last prompt",
     "/provider NAME     switch provider (clears the conversation)",
@@ -60,7 +70,7 @@ HELP_LINES = [
     "/save [NAME]       save the conversation as a session",
     "/load NAME         load a saved session",
     "/sessions          list saved sessions",
-    "/clear             clear the conversation",
+    "/clear             clear the conversation (alias: /new)",
     "/help              show this help",
     "/exit, /quit       quit",
 ]
@@ -159,7 +169,7 @@ def _skill_suggestion(provider, messages: List[Message]) -> Optional[str]:
         if len(lines) >= 3:
             text = "\n".join(lines[1:-1]).strip()
     validate_skill_text(text)
-    return text
+    return text + "\n"
 
 
 def _offer_skill_suggestion(agent: Agent, messages: List[Message]) -> None:
@@ -229,6 +239,18 @@ def _build_agent(
     registry = ToolRegistry(
         workspace, allow_shell=settings.allow_shell, skills=skills, memory=memory
     )
+    register_delegate_tool(
+        registry,
+        provider_obj,
+        workspace,
+        allow_shell=settings.allow_shell,
+        max_steps=min(8, max(1, int(settings.max_steps or 8))),
+    )
+    if settings.mcp_servers:
+        _mcp_manager, mcp_errors = register_mcp_tools(registry, settings.mcp_servers)
+        if mcp_errors and not quiet:
+            for problem in mcp_errors:
+                ui.warn(f"MCP server {problem}")
     config = AgentConfig(
         system=build_system(
             settings.system or DEFAULT_SYSTEM, workspace, memory, skills
@@ -240,17 +262,23 @@ def _build_agent(
     agent = Agent(provider_obj, registry, config)
     if not quiet:
         theme = ui.Theme()
+        if settings.stream:
+            streamer = ui.StreamPrinter(theme)
+            agent.on_stream_start = streamer.start
+            agent.on_text_delta = streamer.on_delta
+            agent.on_stream_end = streamer.finish
         agent.ask_approval = ui.confirm if interactive else None
         agent.on_text = lambda text: ui.print_assistant(
-            text, animate=settings.typewriter, theme=theme
+            text, animate=False, theme=theme
         )
         agent.on_tool_call = lambda call: ui.print_tool_call(
-            call.name, call.arguments, theme
+            call.name, call.arguments, theme, key=call.id
         )
         agent.on_tool_result = lambda call, content, is_error: ui.print_tool_result(
-            content, is_error, theme, call.name
+            content, is_error, theme, call.name,
+            arguments=call.arguments, key=call.id,
         )
-        agent.thinking = lambda label: ui.Spinner(label, theme)
+        agent.thinking = lambda label: ui.Spinner("Working", theme)
     return agent, resolved
 
 
@@ -260,6 +288,52 @@ def _workspace(raw: Optional[str]) -> Optional[Path]:
         ui.error(f"workspace is not a directory: {workspace}")
         return None
     return workspace
+
+
+_MENTION_RE = re.compile(r"(?<![\w@])@([^\s]+)")
+
+
+def _expand_file_mentions(text: str, workspace: Path) -> str:
+    """Inline ``@path`` mentions as attached file context for the model."""
+    attachments = []
+    seen = set()
+    for match in _MENTION_RE.finditer(text):
+        candidate = match.group(1).rstrip(".,;:!?)")
+        if not candidate or candidate in seen:
+            continue
+        try:
+            target = fs.safe_path(workspace, candidate)
+            if not target.is_file():
+                continue
+            content = fs.read_file(workspace, candidate, 6000)
+        except Exception:
+            continue
+        seen.add(candidate)
+        attachments.append((candidate, content))
+    if not attachments:
+        return text
+    blocks = [
+        f"\n\nAttached file: {name}\n```\n{content}\n```"
+        for name, content in attachments
+    ]
+    return text + "".join(blocks)
+
+
+def _turn_stats(messages: List[Message]):
+    """Return ``(tool_calls, errors)`` for one completed agent turn."""
+    calls = sum(
+        1
+        for message in messages
+        if message.role == "assistant"
+        for _call in message.tool_calls
+    )
+    errors = sum(
+        1
+        for message in messages
+        for result in message.tool_results
+        if result.get("is_error")
+    )
+    return calls, errors
 
 
 def cmd_ask(args) -> int:
@@ -399,20 +473,18 @@ def cmd_chat(args) -> int:
         ui.error(str(exc))
         return 2
 
-    ui.banner()
     theme = ui.Theme()
-
-    def status() -> None:
-        ui.info(
-            f"{resolved.provider} · {resolved.model} · workspace {workspace} · "
-            f"shell {'on' if settings.allow_shell else 'off'} · session {session or '(none)'}"
-        )
-        print(theme.paint(
-            ui.MUTED,
-            "  /help for commands · Tab completes slash commands · ↑/↓ recalls prompts",
-        ))
-
-    status()
+    installed_skills = discover(workspace, helix_home())
+    ui.welcome(
+        resolved.provider,
+        resolved.model,
+        workspace,
+        session,
+        agent.registry.names(),
+        [skill.name for skill in installed_skills],
+        __version__,
+        theme,
+    )
     if pending_images:
         ui.info(f"{len(pending_images)} image(s) queued for your next prompt")
     if messages:
@@ -421,7 +493,7 @@ def cmd_chat(args) -> int:
     while True:
         try:
             line = ui.prompt_input(
-                theme.paint(ui.VIOLET, "you › "), CHAT_COMMANDS
+                theme.paint(ui.AMBER, "❯ ", bold=True), CHAT_COMMANDS
             )
         except (EOFError, KeyboardInterrupt):
             print()
@@ -429,33 +501,66 @@ def cmd_chat(args) -> int:
         line = line.strip()
         if not line:
             continue
+        # Multi-line prompts: end a line with "\" to continue on the next one.
+        while line.endswith("\\") and not line.startswith("/"):
+            try:
+                continuation = ui.prompt_input(theme.paint(ui.MUTED, "  … "))
+            except (EOFError, KeyboardInterrupt):
+                continuation = ""
+            line = line[:-1].rstrip() + "\n" + continuation.strip()
         if line in ("/exit", "/quit"):
             break
         if line == "/help":
-            print(theme.paint(ui.CYAN, "commands"))
-            for row in HELP_LINES:
-                print("  " + row)
+            print()
+            ui.print_help(HELP_LINES, theme)
             print(theme.paint(
                 ui.MUTED,
-                "  On readline terminals, Tab completes slash commands and ↑/↓ recalls prompts.",
+                "  Tab completes slash commands · ↑/↓ recalls prompts · @file attaches a file · !cmd runs shell",
             ))
+            print()
             continue
-        if line == "/clear":
+        if line in ("/clear", "/new"):
             messages = []
             ui.info("conversation cleared")
             continue
         if line == "/tools":
+            print(theme.paint(ui.AMBER, "Tools", bold=True))
             for name in agent.registry.names():
                 tool = agent.registry.get(name)
-                flag = " (needs approval)" if tool and tool.needs_approval else ""
-                print(f"  {theme.paint(ui.CYAN, name)}{flag} — {tool.description if tool else ''}")
+                flag = theme.paint(ui.YELLOW, "  needs approval") if tool and tool.needs_approval else ""
+                print(f"  {theme.paint(ui.AMBER, name)}{flag}  {theme.paint(ui.MUTED, tool.description if tool else '')}")
+            continue
+        if line == "/memory":
+            print()
+            cmd_memory(args)
+            continue
+        if line == "/compact":
+            if len(messages) <= 5:
+                ui.info("nothing to compact yet")
+                continue
+            ui.info(f"compacting {len(messages)} message(s)…")
+            try:
+                with agent.thinking("Compacting conversation"):
+                    compacted = compact_history(
+                        agent.provider, messages, keep_recent=4
+                    )
+            except Exception as exc:  # noqa: BLE001 - report and keep history
+                ui.error(f"could not compact: {exc}")
+                continue
+            if len(compacted) >= len(messages):
+                ui.info("nothing to compact yet")
+                continue
+            messages = compacted
+            ui.info(f"compacted to {len(messages)} message(s)")
             continue
         if line == "/skills":
             found = discover(workspace, helix_home())
             if not found:
-                print("  no skills found (add .helix/skills/<name>/SKILL.md)")
+                print(theme.paint(ui.MUTED, "  no skills found (add .helix/skills/<name>/SKILL.md)"))
+            else:
+                print(theme.paint(ui.AMBER, "Skills", bold=True))
             for skill in found:
-                print(f"  {theme.paint(ui.CYAN, skill.name)} — {skill.description}")
+                print(f"  {theme.paint(ui.AMBER, skill.name)}  {theme.paint(ui.MUTED, skill.description)}")
             continue
         if line == "/undo":
             trimmed, prompt_text, _images = _strip_last_turn(messages)
@@ -472,6 +577,7 @@ def cmd_chat(args) -> int:
                 continue
             messages = trimmed
             ui.info(f"retrying: {prompt_text[:80]}")
+            turn_started = time.monotonic()
             try:
                 retry_start = len(messages)
                 messages = agent.run(
@@ -481,14 +587,24 @@ def cmd_chat(args) -> int:
                 print()
                 ui.warn("interrupted")
             else:
+                calls, errors = _turn_stats(messages[retry_start:])
+                ui.turn_footer(time.monotonic() - turn_started, calls, errors, theme)
                 _offer_skill_suggestion(agent, messages[retry_start:])
             continue
         if line == "/sessions":
             rows = store.list()
             if not rows:
-                print("  no saved sessions")
+                print(theme.paint(ui.MUTED, "  no saved sessions"))
+            else:
+                print(theme.paint(ui.AMBER, "Sessions", bold=True))
             for row in rows:
-                print(f"  {row['name']:<24} {row['messages']:>4} message(s)  {row['provider']} {row['model']}".rstrip())
+                print(
+                    "  "
+                    + theme.paint(ui.GOLD, f"{row['name']:<24}")
+                    + f" {row['messages']:>4} "
+                    + theme.paint(ui.MUTED, "messages  ")
+                    + theme.paint(ui.TEXT, f"{row['provider']} {row['model']}".strip())
+                )
             continue
         if line.startswith("/"):
             command, _, argument = line.partition(" ")
@@ -585,6 +701,24 @@ def cmd_chat(args) -> int:
                 agent = new_agent
                 ui.info(f"shell tools {'enabled' if settings.allow_shell else 'disabled'}")
                 continue
+            if command == "/search":
+                if not argument:
+                    ui.warn("usage: /search QUERY")
+                    continue
+                hits = store.search(argument, limit=10)
+                if not hits:
+                    print(theme.paint(ui.MUTED, f"  no saved messages match {argument!r}"))
+                    continue
+                print(theme.paint(ui.AMBER, "Search results", bold=True))
+                for hit in hits:
+                    print(
+                        "  "
+                        + theme.paint(ui.GOLD, f"{hit['session']:<20}")
+                        + theme.paint(ui.MUTED, f"[{hit['role']}] ")
+                        + theme.paint(ui.TEXT, hit["snippet"])
+                    )
+                print(theme.paint(ui.MUTED, "  load one with /load NAME"))
+                continue
             if command == "/save":
                 name = argument or session or "default"
                 try:
@@ -615,14 +749,38 @@ def cmd_chat(args) -> int:
             ui.warn(f"unknown command {command} — try /help")
             continue
 
+        if line.startswith("!") and not line.startswith("!="):
+            command = line[1:].strip()
+            if not command:
+                ui.warn("usage: !command")
+                continue
+            started = time.monotonic()
+            output = shell.run_command(workspace, command)
+            is_error = output.startswith(
+                ("exit code ", "command timed out", "could not start command")
+            )
+            ui.print_tool_result(
+                output, is_error, theme, "run_command",
+                {"command": command}, time.monotonic() - started,
+            )
+            lines = output.rstrip().splitlines()
+            shown = lines if len(lines) <= 12 else lines[:12] + [f"… {len(lines) - 12} more line(s)"]
+            for row in shown:
+                print(theme.paint(ui.MUTED, "    │ " + row[:200]))
+            continue
+
+        started = time.monotonic()
+        prompt = _expand_file_mentions(line, workspace)
         try:
             previous_length = len(messages)
-            messages = agent.run(line, history=messages, images=pending_images)
+            messages = agent.run(prompt, history=messages, images=pending_images)
             pending_images = []
         except KeyboardInterrupt:
             print()
             ui.warn("interrupted")
             continue
+        calls, errors = _turn_stats(messages[previous_length:])
+        ui.turn_footer(time.monotonic() - started, calls, errors, theme)
         _offer_skill_suggestion(agent, messages[previous_length:])
         if session:
             try:
@@ -643,7 +801,8 @@ def cmd_chat(args) -> int:
             )
         except SessionError:
             pass
-    ui.info("bye ✦")
+    print()
+    ui.info("Goodbye.")
     return 0
 
 
@@ -831,6 +990,7 @@ def _aliases():
 
 def cmd_setup(args) -> int:
     """Guide a new user through provider setup and inspect local Helix state."""
+    theme = ui.Theme()
     if not sys.stdin.isatty():
         ui.error("setup needs an interactive terminal; run `helix setup` from a terminal")
         return 2
@@ -840,14 +1000,37 @@ def cmd_setup(args) -> int:
 
     settings = load_settings()
     providers = sorted(PRESETS)
-    print("Helix setup — choose a provider (enter its number or name):")
+    ui.banner(theme)
+    print(
+        theme.paint(ui.AMBER, "  Setup", bold=True)
+        + theme.paint(ui.MUTED, " · connect a model provider in four quick steps")
+    )
+
+    def step(number: int, title: str) -> None:
+        print()
+        print(
+            theme.paint(ui.AMBER, f"  Step {number}/4", bold=True)
+            + theme.paint(ui.MUTED, f" · {title}")
+        )
+
+    step(1, "Choose a provider")
+    print(theme.paint(ui.MUTED, "    Enter a number or a provider name."))
+    print()
     for index, name in enumerate(providers, 1):
         preset = PRESETS[name]
-        default = " (current)" if name == settings.provider else ""
-        print(f"  {index}. {name}{default} — {preset.get('note', '')}")
+        current = theme.paint(ui.DARKGOLD, "  (current)") if name == settings.provider else ""
+        print(
+            f"  {theme.paint(ui.GOLD, f'{index:>2}')}  "
+            f"{theme.paint(ui.TEXT, f'{name:<11}')} "
+            f"{theme.paint(ui.MUTED, preset.get('note', ''))}{current}"
+        )
+    print()
+    glyph = theme.paint(ui.AMBER, "  ❯ ", bold=True)
 
     try:
-        choice = input(f"Provider [{settings.provider}]: ").strip()
+        choice = input(
+            glyph + theme.paint(ui.TEXT, f"Provider [{settings.provider}]: ")
+        ).strip()
         if not choice:
             provider_name = settings.provider
         elif choice.isdigit() and 1 <= int(choice) <= len(providers):
@@ -861,8 +1044,11 @@ def cmd_setup(args) -> int:
         preset = PRESETS[provider_name]
         same_provider = provider_name == settings.provider
         default_model = (settings.model if same_provider else None) or preset.get("model", "")
-        model_hint = f" [{default_model}]" if default_model else ""
-        model = input(f"Model{model_hint}: ").strip() or default_model
+        step(2, "Pick a model")
+        print(theme.paint(ui.MUTED, "    Press Enter to accept the default."))
+        print()
+        model_prompt = f"Model [{default_model}]: " if default_model else "Model: "
+        model = input(glyph + theme.paint(ui.TEXT, model_prompt)).strip() or default_model
         if not model:
             ui.error("a model is required for this provider")
             return 2
@@ -872,7 +1058,11 @@ def cmd_setup(args) -> int:
             else preset.get("base_url", "")
         )
         if provider_name == "custom":
-            base_url = input(f"OpenAI-compatible base URL [{default_url}]: ").strip()
+            print()
+            print(theme.paint(ui.MUTED, "    OpenAI-compatible endpoint base URL."))
+            base_url = input(
+                glyph + theme.paint(ui.TEXT, f"Base URL [{default_url}]: ")
+            ).strip()
             base_url = base_url or default_url
         else:
             base_url = settings.base_url if same_provider else None
@@ -887,10 +1077,13 @@ def cmd_setup(args) -> int:
         if os.getenv("HELIX_API_KEY") or provider_name == "ollama":
             saved_key = None
         candidate.api_key = saved_key
-        if provider_name != "ollama":
-            entered_key = getpass.getpass(
-                "API key (input hidden; press Enter to keep available credentials): "
-            ).strip()
+
+        step(3, "API key")
+        if provider_name == "ollama":
+            print(theme.paint(ui.MUTED, "    Ollama runs locally; no API key is needed."))
+        else:
+            print(theme.paint(ui.MUTED, "    Input is hidden. Leave empty to keep existing credentials."))
+            entered_key = getpass.getpass(glyph + "API key: ").strip()
             if entered_key:
                 candidate.api_key = entered_key
 
@@ -903,15 +1096,18 @@ def cmd_setup(args) -> int:
         ui.error(str(exc))
         return 2
 
+    step(4, "Verify connection")
     provider_obj = make_provider(resolved, candidate)
     try:
-        with ui.Spinner(f"checking {resolved.provider} · {resolved.model}"):
+        started = time.monotonic()
+        with ui.Spinner(f"Checking {resolved.provider} · {resolved.model}", theme):
             provider_obj.complete(
                 [Message(role="user", content="Reply with the single word: pong")],
                 system="",
                 tools=None,
                 max_tokens=8,
             )
+        elapsed = time.monotonic() - started
     except ProviderError as exc:
         status = f" (HTTP {exc.status})" if exc.status else ""
         ui.error(
@@ -924,31 +1120,53 @@ def cmd_setup(args) -> int:
         ui.warn("setup cancelled; no settings were saved")
         return 130
 
+    print(theme.paint(ui.GREEN, f"  ✓ Connected in {elapsed:.1f}s"))
     try:
         path = save_settings(candidate)
     except OSError:
         ui.error("could not save Helix settings; no credentials were printed")
         return 1
 
-    ui.info(f"Connection verified for {resolved.provider} · {resolved.model}")
-    ui.info(f"Settings saved to {path}")
+    print()
+    ui.panel(
+        f"Helix Agent v{__version__}",
+        [
+            theme.paint(ui.MUTED, "Provider   ")
+            + theme.paint(ui.AMBER, f"{resolved.provider} · {resolved.model}"),
+            theme.paint(ui.MUTED, "Workspace  ") + theme.paint(ui.TEXT, str(workspace)),
+            theme.paint(ui.MUTED, "Config     ") + theme.paint(ui.TEXT, str(path)),
+        ],
+        theme,
+    )
 
     skills = discover(workspace, helix_home())
-    print("\nInstalled skills:")
+    print()
+    print(theme.paint(ui.AMBER, "  Installed skills", bold=True))
     if skills:
         for skill in skills:
-            print(f"  {skill.name} — {skill.description}")
+            print(
+                "    "
+                + theme.paint(ui.GOLD, skill.name)
+                + "  "
+                + theme.paint(ui.MUTED, skill.description)
+            )
     else:
-        print("  none found in this workspace or ~/.helix/skills")
+        print(theme.paint(ui.MUTED, "    none found in this workspace or ~/.helix/skills"))
 
     memory = Memory(helix_home())
-    print("\nPersistent memory:")
-    for label, path in (("MEMORY.md", memory.memory_path), ("USER.md", memory.user_path)):
-        state = "available" if path.is_file() else "not created yet"
-        print(f"  {label}: {state} ({path})")
-    print("\nStart chatting with `helix chat`; run `helix setup` again to change providers.")
+    print()
+    print(theme.paint(ui.AMBER, "  Persistent memory", bold=True))
+    for label, memory_path in (("MEMORY.md", memory.memory_path), ("USER.md", memory.user_path)):
+        state = "available" if memory_path.is_file() else "not created yet"
+        print(
+            "    "
+            + theme.paint(ui.TEXT, f"{label}: {state}")
+            + " "
+            + theme.paint(ui.MUTED, f"({memory_path})")
+        )
+    print()
+    ui.info("Setup complete — run `helix` to start chatting.")
     return 0
-
 
 def cmd_tools(args) -> int:
     settings = load_settings()
@@ -996,6 +1214,13 @@ def cmd_config(args) -> int:
         print(f"  temperature:  {settings.temperature}")
         print(f"  allow_shell:  {settings.allow_shell}")
         print(f"  typewriter:   {settings.typewriter}")
+        print(f"  stream:       {settings.stream}")
+        mcp_names = ", ".join(sorted(settings.mcp_servers or {})) or "(none)"
+        print(f"  mcp_servers:  {mcp_names}")
+        gateway_names = (
+            ", ".join(sorted(settings.gateway or {})) if isinstance(settings.gateway, dict) else "(none)"
+        ) or "(none)"
+        print(f"  gateway:      {gateway_names}")
         print(f"  system:       {settings.system[:70]}{'…' if len(settings.system) > 70 else ''}")
         return 0
     if action == "set":
@@ -1089,6 +1314,130 @@ def cmd_sessions(args) -> int:
             return 1
         print(f"Deleted session {args.name}")
         return 0
+    return 0
+
+
+def cmd_search(args) -> int:
+    """Search saved sessions: ``helix search QUERY``."""
+    query = " ".join(getattr(args, "query", []) or []).strip()
+    if not query:
+        ui.error("usage: helix search QUERY")
+        return 2
+    store = SessionStore(sessions_dir())
+    hits = store.search(query, limit=getattr(args, "limit", 20) or 20)
+    if getattr(args, "json", False):
+        print(json.dumps(hits, indent=2, ensure_ascii=False))
+        return 0
+    if not hits:
+        ui.info(f"no saved messages match {query!r}")
+        return 0
+    theme = ui.Theme()
+    for hit in hits:
+        print(
+            theme.paint(ui.GOLD, f"{hit['session']:<20}")
+            + theme.paint(ui.MUTED, f"[{hit['role']}] ")
+            + theme.paint(ui.TEXT, hit["snippet"])
+        )
+    return 0
+
+
+def cmd_mcp(args) -> int:
+    """List MCP servers/tools, or add/remove a server in the config."""
+    settings = load_settings()
+    action = getattr(args, "mcp_command", None) or "list"
+    servers = dict(settings.mcp_servers or {})
+    if action == "add":
+        name = getattr(args, "name", None)
+        command = list(getattr(args, "command", None) or [])
+        if not name or not command:
+            ui.error("usage: helix mcp add NAME COMMAND [ARGS...]")
+            return 2
+        if name in servers:
+            ui.error(f"MCP server {name!r} already exists; remove it first")
+            return 2
+        servers[name] = {"command": command[0], "args": command[1:]}
+        settings.mcp_servers = servers
+        path = save_settings(settings)
+        print(f"Saved MCP server {name!r} to {path}")
+        return 0
+    if action == "remove":
+        name = getattr(args, "name", None)
+        if not name:
+            ui.error("usage: helix mcp remove NAME")
+            return 2
+        if name not in servers:
+            ui.error(f"no MCP server named {name!r}")
+            return 1
+        servers.pop(name)
+        settings.mcp_servers = servers
+        save_settings(settings)
+        print(f"Removed MCP server {name!r}")
+        return 0
+    if not servers:
+        print("No MCP servers configured. Add one with: helix mcp add NAME COMMAND [ARGS...]")
+        return 0
+    from helix.mcp import MCPManager
+
+    manager = MCPManager(servers)
+    errors = manager.start_all()
+    for problem in errors:
+        ui.warn(f"MCP server {problem}")
+    lines = mcp_tool_summary(manager)
+    manager.close()
+    for line in lines:
+        print(line)
+    return 1 if errors else 0
+
+
+def cmd_gateway(args) -> int:
+    """Run a chat gateway (Telegram long polling) against Helix."""
+    platform = (getattr(args, "platform", None) or "telegram").lower()
+    if platform != "telegram":
+        ui.error("only the telegram gateway is supported right now")
+        return 2
+    settings = load_settings()
+    if getattr(args, "allow_shell", False):
+        settings.allow_shell = True
+    workspace = _workspace(getattr(args, "workspace", None))
+    if workspace is None:
+        return 2
+    config = settings.gateway if isinstance(settings.gateway, dict) else {}
+    telegram_conf = config.get("telegram")
+    telegram = telegram_conf if isinstance(telegram_conf, dict) else {}
+    env_name = str(telegram.get("token_env") or "TELEGRAM_BOT_TOKEN")
+    token = (
+        getattr(args, "token", None)
+        or os.getenv(env_name)
+        or telegram.get("token")
+        or ""
+    ).strip()
+    if not token:
+        ui.error(
+            f"no Telegram bot token found: set {env_name} or pass --token TOKEN"
+        )
+        return 2
+    try:
+        client = TelegramClient(token)
+    except ValueError as exc:
+        ui.error(str(exc))
+        return 2
+    store = SessionStore(sessions_dir())
+    cached = []
+
+    def factory():
+        if not cached:
+            cached.append(
+                _build_agent(settings, workspace, auto_approve=False, quiet=True)
+            )
+        return cached[0]
+
+    responder = ChatResponder(factory, store)
+    ui.info(f"Telegram gateway running for {workspace} — press Ctrl+C to stop")
+    try:
+        run_telegram(client, responder)
+    except KeyboardInterrupt:
+        print()
+    ui.info("gateway stopped")
     return 0
 
 
@@ -1456,6 +1805,41 @@ def cmd_doctor(args) -> int:
     return 1 if problems else 0
 
 
+def cmd_update(args) -> int:
+    """Update the checkout managed by install.sh (``~/.helix/app``)."""
+    app_dir = helix_home() / "app"
+    branch = getattr(args, "branch", None) or os.getenv("HELIX_BRANCH") or "main"
+    if not app_dir.is_dir():
+        ui.error(
+            f"no installer-managed Helix checkout found at {app_dir}; "
+            "update your own git checkout with `git pull`"
+        )
+        return 1
+    if not (app_dir / ".git").is_dir() or shutil.which("git") is None:
+        ui.error(
+            "this installation was downloaded as an archive; re-run the installer to update: "
+            "curl -fsSL https://raw.githubusercontent.com/sumaldevservices-alt/Helix/main/install.sh | bash"
+        )
+        return 1
+
+    def run(*arguments):
+        return subprocess.run(
+            ["git", "-C", str(app_dir), *arguments],
+            capture_output=True, text=True,
+        )
+
+    fetch = run("fetch", "--depth", "1", "origin", branch)
+    if fetch.returncode != 0:
+        ui.error(f"could not fetch {branch}: {(fetch.stderr or fetch.stdout).strip()[:300]}")
+        return 1
+    checkout = run("checkout", "--quiet", "-B", branch, "FETCH_HEAD")
+    if checkout.returncode != 0:
+        ui.error(f"could not check out {branch}: {(checkout.stderr or checkout.stdout).strip()[:300]}")
+        return 1
+    ui.info(f"Helix updated to the latest {branch}. Start a new session to use it.")
+    return 0
+
+
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser(
         prog="helix",
@@ -1541,6 +1925,38 @@ def main(argv=None) -> int:
     sessions.add_argument("name", nargs="?", default=None)
     sessions.set_defaults(func=cmd_sessions)
 
+    search = sub.add_parser("search", help="Search all saved sessions")
+    search.add_argument("query", nargs="+", help="Words or phrase to search for")
+    search.add_argument("--limit", type=int, default=20, help="Maximum hits (default 20)")
+    search.add_argument("--json", action="store_true", help="Print JSON hits")
+    search.set_defaults(func=cmd_search)
+
+    mcp = sub.add_parser("mcp", help="List, add or remove MCP servers")
+    mcp.add_argument(
+        "mcp_command",
+        nargs="?",
+        choices=["list", "add", "remove"],
+        default="list",
+    )
+    mcp.add_argument("name", nargs="?", default=None)
+    mcp.add_argument(
+        "command", nargs=argparse.REMAINDER,
+        help="Command and arguments for `mcp add`",
+    )
+    mcp.set_defaults(func=cmd_mcp)
+
+    gateway = sub.add_parser("gateway", help="Run a chat gateway (Telegram)")
+    gateway.add_argument(
+        "platform", nargs="?", default="telegram",
+        choices=["telegram"], help="Gateway platform (default: telegram)",
+    )
+    gateway.add_argument("--token", default=None, help="Bot token (overrides env/config)")
+    gateway.add_argument("--workspace", default=None, help="Workspace folder (default: cwd)")
+    gateway.add_argument(
+        "--allow-shell", action="store_true", help="Enable the shell tool for chats"
+    )
+    gateway.set_defaults(func=cmd_gateway)
+
     jobs = sub.add_parser("jobs", help="Create and manage scheduled agent jobs")
     jobs.add_argument(
         "jobs_command",
@@ -1592,6 +2008,10 @@ def main(argv=None) -> int:
     doctor.add_argument("--ping", action="store_true", help="Send a tiny test request")
     _provider_flags(doctor)
     doctor.set_defaults(func=cmd_doctor)
+
+    update = sub.add_parser("update", help="Update an installer-managed Helix checkout")
+    update.add_argument("--branch", default=None, help="Branch or tag to switch to (default: main)")
+    update.set_defaults(func=cmd_update)
 
     version = sub.add_parser("version", help="Print the Helix version")
     version.set_defaults(

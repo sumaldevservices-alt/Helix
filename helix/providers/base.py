@@ -7,7 +7,7 @@ import time
 import urllib.error
 import urllib.request
 from dataclasses import dataclass, field
-from typing import Any, Dict, List, Optional
+from typing import Any, Callable, Dict, List, Optional
 
 
 class ProviderError(Exception):
@@ -86,6 +86,82 @@ class BaseProvider:
         max_tokens: Optional[int] = None,
     ) -> Turn:
         raise NotImplementedError
+
+    def stream(
+        self,
+        messages: List[Message],
+        system: str = "",
+        tools: Optional[List[Dict[str, Any]]] = None,
+        max_tokens: Optional[int] = None,
+        on_text: Optional[Callable[[str], None]] = None,
+    ) -> Turn:
+        """Return a Turn, calling ``on_text(delta)`` as text arrives.
+
+        The default implementation falls back to one non-streaming request and
+        emits the finished text as a single delta; providers override this with
+        real server-sent-event streaming.
+        """
+        turn = self.complete(messages, system=system, tools=tools, max_tokens=max_tokens)
+        if turn.text and on_text is not None:
+            on_text(turn.text)
+        return turn
+
+    def _stream_sse(
+        self,
+        url: str,
+        headers: Dict[str, str],
+        payload: Dict[str, Any],
+        on_event: Callable[[Dict[str, Any]], None],
+    ) -> None:
+        """POST a streaming request, decode server-sent events, call *on_event*."""
+        data = json.dumps(payload).encode("utf-8")
+        request = urllib.request.Request(
+            url,
+            data=data,
+            method="POST",
+            headers={
+                "Content-Type": "application/json",
+                "Accept": "text/event-stream",
+                **headers,
+            },
+        )
+        try:
+            with urllib.request.urlopen(request, timeout=self.timeout) as response:
+                pending: List[str] = []
+
+                def dispatch() -> None:
+                    if not pending:
+                        return
+                    raw = "\n".join(pending)
+                    pending.clear()
+                    if raw.strip() == "[DONE]":
+                        return
+                    try:
+                        event = json.loads(raw)
+                    except json.JSONDecodeError:
+                        raise ProviderError(
+                            f"{self.name} returned an invalid stream event: {raw[:200]}"
+                        )
+                    if isinstance(event, dict):
+                        on_event(event)
+
+                for raw_line in response:
+                    line = raw_line.decode("utf-8", "replace").rstrip("\r\n")
+                    if not line:
+                        dispatch()
+                        continue
+                    if line.startswith(":"):
+                        continue  # SSE comment / keep-alive
+                    if line.startswith("data:"):
+                        pending.append(line[5:].lstrip())
+                dispatch()
+        except urllib.error.HTTPError as exc:
+            detail = exc.read().decode("utf-8", "replace")[:500]
+            raise ProviderError(
+                f"{self.name} API error {exc.code}: {detail}", status=exc.code
+            )
+        except urllib.error.URLError as exc:
+            raise ProviderError(f"{self.name} network error: {exc.reason}")
 
     def _post_json(
         self, url: str, headers: Dict[str, str], payload: Dict[str, Any]

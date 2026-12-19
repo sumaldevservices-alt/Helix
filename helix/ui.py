@@ -1,27 +1,75 @@
-"""Terminal UI for Helix: colours, animated banner, spinner and typewriter."""
+"""Terminal UI for Helix: a gold, Hermes-inspired terminal experience.
+
+Everything here uses only ANSI escape codes (no third-party dependencies) and
+degrades gracefully when output is not a TTY or ``NO_COLOR`` is set.
+"""
 
 from __future__ import annotations
 
 import os
+import re
+import shutil
 import sys
 import threading
 import time
-from typing import Optional
+from datetime import datetime
+from typing import Dict, List, Optional, Sequence, Tuple
 
 RESET = "\033[0m"
 BOLD = "\033[1m"
 DIM = "\033[2m"
+ITALIC = "\033[3m"
 
-VIOLET = "\033[38;2;168;85;247m"
-LILAC = "\033[38;2;192;132;252m"
-CYAN = "\033[38;2;34;211;238m"
-PINK = "\033[38;2;236;72;153m"
-GREEN = "\033[38;2;52;211;153m"
-RED = "\033[38;2;248;113;113m"
-YELLOW = "\033[38;2;250;204;21m"
-MUTED = "\033[38;2;148;163;184m"
 
-GRADIENT = [VIOLET, LILAC, PINK, CYAN]
+def _rgb(hex_color: str) -> Tuple[int, int, int]:
+    value = hex_color.lstrip("#")
+    return int(value[0:2], 16), int(value[2:4], 16), int(value[4:6], 16)
+
+
+def _fg(hex_color: str) -> str:
+    red, green, blue = _rgb(hex_color)
+    return f"\033[38;2;{red};{green};{blue}m"
+
+
+# Hermes-inspired warm gold palette.
+GOLD = _fg("#FFD700")
+AMBER = _fg("#FFBF00")
+BRONZE = _fg("#CD7F32")
+DARKGOLD = _fg("#B8860B")
+TEXT = _fg("#FFF8DC")
+MUTED = _fg("#8B8682")
+FAINT = _fg("#5C5854")
+GREEN = _fg("#3DD68C")
+RED = _fg("#F87171")
+YELLOW = _fg("#FFBF00")
+
+# Backwards-compatible names used by older code and scripts.
+VIOLET = AMBER
+LILAC = GOLD
+CYAN = AMBER
+PINK = BRONZE
+ACCENT = AMBER
+GRADIENT = [GOLD, AMBER, BRONZE, DARKGOLD]
+
+BRAND = "Helix"
+BRAND_GLYPH = "☤"
+
+_ANSI_RE = re.compile(r"\x1b\[[0-9;]*m")
+
+
+def strip_ansi(text: str) -> str:
+    return _ANSI_RE.sub("", str(text))
+
+
+def visible_len(text: str) -> int:
+    return len(strip_ansi(text))
+
+
+def terminal_width(fallback: int = 90) -> int:
+    try:
+        return shutil.get_terminal_size((fallback, 24)).columns
+    except OSError:
+        return fallback
 
 
 def _color_enabled(stream=None) -> bool:
@@ -38,10 +86,17 @@ class Theme:
     def __init__(self, enabled: Optional[bool] = None):
         self.enabled = _color_enabled() if enabled is None else bool(enabled)
 
-    def paint(self, color: str, text: str) -> str:
+    def paint(self, color: str, text: str, bold: bool = False, dim: bool = False) -> str:
         if not self.enabled:
             return text
-        return f"{color}{text}{RESET}"
+        prefix = (BOLD if bold else "") + (DIM if dim else "") + color
+        return f"{prefix}{text}{RESET}"
+
+    def bold(self, text: str) -> str:
+        return f"{BOLD}{text}{RESET}" if self.enabled else text
+
+    def dim(self, text: str) -> str:
+        return f"{DIM}{text}{RESET}" if self.enabled else text
 
     def gradient(self, text: str, offset: int = 0) -> str:
         if not self.enabled:
@@ -90,7 +145,7 @@ def prompt_input(prompt: str, commands=()) -> str:
     try:
         set_completer(complete)
         if callable(set_delims):
-            set_delims(" \\t\\n")
+            set_delims(" \t\n")
         parse_and_bind = getattr(readline, "parse_and_bind", None)
         if callable(parse_and_bind):
             parse_and_bind("tab: complete")
@@ -108,47 +163,273 @@ def prompt_input(prompt: str, commands=()) -> str:
             set_auto_history(old_auto_history)
 
 
-def _banner_lines():
-    width = 46
-    name = "H  E  L  I  X"
-    tag = "multi-provider AI agent · tools · sessions"
-    return [
-        "╭" + "─" * width + "╮",
-        "│" + " " * width + "│",
-        "│" + name.center(width) + "│",
-        "│" + tag.center(width) + "│",
-        "│" + " " * width + "│",
-        "╰" + "─" * width + "╯",
-    ]
+# ── Artwork ─────────────────────────────────────────────────────────────────
+
+LOGO_ART = [
+    "██╗  ██╗███████╗██╗     ██╗██╗  ██╗   █████╗  ██████╗ ███████╗███╗   ██╗████████╗",
+    "██║  ██║██╔════╝██║     ██║╚██╗██╔╝  ██╔══██╗██╔════╝ ██╔════╝████╗  ██║╚══██╔══╝",
+    "███████║█████╗  ██║     ██║ ╚███╔╝   ███████║██║  ███╗█████╗  ██╔██╗ ██║   ██║   ",
+    "██╔══██║██╔══╝  ██║     ██║ ██╔██╗   ██╔══██║██║   ██║██╔══╝  ██║╚██╗██║   ██║   ",
+    "██║  ██║███████╗███████╗██║██╔╝ ██╗  ██║  ██║╚██████╔╝███████╗██║ ╚████║   ██║   ",
+    "╚═╝  ╚═╝╚══════╝╚══════╝╚═╝╚═╝  ╚═╝  ╚═╝  ╚═╝ ╚═════╝ ╚══════╝╚═╝  ╚═══╝   ╚═╝   ",
+]
+LOGO_SMALL = [
+    "██╗  ██╗███████╗██╗     ██╗██╗  ██╗",
+    "██║  ██║██╔════╝██║     ██║╚██╗██╔╝",
+    "███████║█████╗  ██║     ██║ ╚███╔╝ ",
+    "██╔══██║██╔══╝  ██║     ██║ ██╔██╗ ",
+    "██║  ██║███████╗███████╗██║██╔╝ ██╗",
+    "╚═╝  ╚═╝╚══════╝╚══════╝╚═╝╚═╝  ╚═╝",
+]
+LOGO_GRADIENT = [GOLD, GOLD, AMBER, AMBER, BRONZE, BRONZE]
+
+# Hero art (Hermes Agent, MIT license) painted in the gold gradient.
+HERO_ART = [
+    "⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⢀⣀⡀⠀⣀⣀⠀⢀⣀⡀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀",
+    "⠀⠀⠀⠀⠀⠀⢀⣠⣴⣾⣿⣿⣇⠸⣿⣿⠇⣸⣿⣿⣷⣦⣄⡀⠀⠀⠀⠀⠀⠀",
+    "⠀⢀⣠⣴⣶⠿⠋⣩⡿⣿⡿⠻⣿⡇⢠⡄⢸⣿⠟⢿⣿⢿⣍⠙⠿⣶⣦⣄⡀⠀",
+    "⠀⠀⠉⠉⠁⠶⠟⠋⠀⠉⠀⢀⣈⣁⡈⢁⣈⣁⡀⠀⠉⠀⠙⠻⠶⠈⠉⠉⠀⠀",
+    "⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⣴⣿⡿⠛⢁⡈⠛⢿⣿⣦⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀",
+    "⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠿⣿⣦⣤⣈⠁⢠⣴⣿⠿⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀",
+    "⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠈⠉⠻⢿⣿⣦⡉⠁⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀",
+    "⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠘⢷⣦⣈⠛⠃⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀",
+    "⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⢠⣴⠦⠈⠙⠿⣦⡄⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀",
+    "⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠸⣿⣤⡈⠁⢤⣿⠇⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀",
+    "⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠉⠛⠷⠄⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀",
+    "⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⢀⣀⠑⢶⣄⡀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀",
+    "⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⣿⠁⢰⡆⠈⡿⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀",
+    "⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠈⠳⠈⣡⠞⠁⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀",
+    "⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠈⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀",
+]
+HERO_GRADIENT = [BRONZE, BRONZE, AMBER, AMBER, GOLD, GOLD, AMBER, AMBER,
+                 BRONZE, BRONZE, DARKGOLD, DARKGOLD, AMBER, AMBER, BRONZE]
 
 
 def banner(theme: Optional[Theme] = None, animate: bool = True,
            frames: int = 16, delay: float = 0.035) -> None:
-    """Print the Helix banner, sweeping the gradient colours when interactive."""
+    """Print the Helix block logo (or a compact wordmark on narrow terminals)."""
     theme = theme or Theme()
-    lines = _banner_lines()
-    out = sys.stdout
-    if not theme.enabled or not animate:
-        for line in lines:
-            out.write(theme.gradient(line) + "\n")
-        out.flush()
-        return
-    for frame in range(frames):
-        if frame:
-            out.write(f"\033[{len(lines)}A")
-        for line in lines:
-            out.write("\033[2K" + theme.gradient(line, offset=frame * 2) + "\n")
-        out.flush()
-        time.sleep(delay)
-    out.write(f"\033[{len(lines)}A")
-    for line in lines:
-        out.write("\033[2K" + theme.gradient(line) + "\n")
-    out.flush()
+    cols = terminal_width()
+    print()
+    if cols >= 84:
+        for row, color in zip(LOGO_ART, LOGO_GRADIENT):
+            print(theme.paint(color, row))
+        print(theme.paint(MUTED, f"  {BRAND_GLYPH} multi-provider AI agent · tools · sessions"))
+    elif cols >= 44:
+        for row, color in zip(LOGO_SMALL, LOGO_GRADIENT):
+            print(theme.paint(color, row))
+        print(theme.paint(MUTED, f"  {BRAND_GLYPH} multi-provider AI agent"))
+    else:
+        print(theme.paint(GOLD, f"  {BRAND_GLYPH} HELIX", bold=True))
+    print()
 
+
+def _shorten_path(path: str, limit: int = 48) -> str:
+    home = os.path.expanduser("~")
+    text = str(path)
+    if text == home or text.startswith(home + os.sep):
+        text = "~" + text[len(home):]
+    if len(text) > limit:
+        text = "…" + text[-(limit - 1):]
+    return text
+
+
+def _clip_plain(text: str, width: int) -> str:
+    if width <= 0:
+        return ""
+    if len(text) <= width:
+        return text
+    if width == 1:
+        return "…"
+    return text[: width - 1] + "…"
+
+
+_TOOL_GROUPS = (
+    ("files", ("read_file", "write_file", "append_file", "replace_in_file", "list_dir", "search_files")),
+    ("web", ("web_search", "fetch_url")),
+    ("shell", ("run_command",)),
+    ("skills", ("load_skill", "list_skills")),
+    ("memory", ("remember", "remember_user")),
+    ("agents", ("delegate_task",)),
+)
+
+
+def _tool_group_lines(tools: Sequence[str], width: int, theme: Theme) -> List[str]:
+    grouped: List[Tuple[str, List[str]]] = []
+    known = set()
+    for label, members in _TOOL_GROUPS:
+        present = [name for name in members if name in tools]
+        if present:
+            grouped.append((label, present))
+            known.update(present)
+    others = [name for name in tools if name not in known]
+    if others:
+        grouped.append(("other", others))
+
+    lines: List[str] = []
+    for label, names in grouped:
+        prefix = f"{label}: "
+        budget = max(12, width - len(prefix))
+        row: List[str] = []
+        used = 0
+        first = True
+        for name in names:
+            extra = len(name) + (2 if row else 0)
+            if used + extra > budget and row:
+                lines.append(_group_row(prefix if first else " " * len(prefix), row, label, theme, first))
+                first = False
+                row, used = [name], len(name)
+            else:
+                row.append(name)
+                used += extra
+        if row:
+            lines.append(_group_row(prefix if first else " " * len(prefix), row, label, theme, first))
+    return lines
+
+
+def _group_row(prefix: str, names: List[str], label: str, theme: Theme, first: bool) -> str:
+    head = (
+        theme.paint(DARKGOLD, label) + theme.paint(MUTED, ": ")
+        if first
+        else " " * len(prefix)
+    )
+    body = theme.paint(TEXT, ", ".join(names))
+    return head + body
+
+
+def _box(title: str, content: List[str], theme: Theme, width: int) -> List[str]:
+    """Wrap pre-styled content rows in a bronze rounded panel."""
+    width = max(36, width)
+    inner = width - 4
+    if title:
+        fill = max(0, width - len(title) - 5)
+        top = (
+            theme.paint(BRONZE, "╭─ ")
+            + theme.paint(GOLD, title, bold=True)
+            + theme.paint(BRONZE, " " + "─" * fill + "╮")
+        )
+    else:
+        top = theme.paint(BRONZE, "╭" + "─" * (width - 2) + "╮")
+    lines = [top]
+    for row in content:
+        pad = max(0, inner - visible_len(row))
+        lines.append(
+            theme.paint(BRONZE, "│")
+            + " "
+            + row
+            + " " * pad
+            + " "
+            + theme.paint(BRONZE, "│")
+        )
+    lines.append(theme.paint(BRONZE, "╰" + "─" * (width - 2) + "╯"))
+    return lines
+
+
+def panel(title: str, content: Sequence[str], theme: Optional[Theme] = None,
+          width: Optional[int] = None) -> None:
+    """Print a bronze rounded panel (used by setup and other summaries)."""
+    theme = theme or Theme()
+    if width is None:
+        width = max(44, min(terminal_width() - 2, 100))
+    for line in _box(title, list(content), theme, width):
+        print(line)
+
+
+def welcome(
+    provider: str,
+    model: str,
+    workspace,
+    session: Optional[str],
+    tools: Sequence[str],
+    skills: Sequence[str] = (),
+    version: str = "",
+    theme: Optional[Theme] = None,
+) -> None:
+    """Print the Hermes-style welcome screen: logo, hero art and info panel."""
+    theme = theme or Theme()
+    cols = terminal_width()
+    banner(theme)
+
+    width = max(44, min(cols - 2, 110))
+    inner = width - 4
+    two_col = cols >= 78
+    gap = 2
+    max_left = max(22, inner - gap - 34) if two_col else inner
+
+    model_short = _clip_plain((model or "").split("/")[-1] or str(model or ""), max_left)
+    left: List[str] = []
+    if two_col:
+        left.append("")
+        for color, row in zip(HERO_GRADIENT, HERO_ART):
+            left.append(theme.paint(color, row))
+        left.append("")
+    left.append(theme.paint(AMBER, model_short, bold=True) + theme.paint(DARKGOLD, f" · {provider}"))
+    cwd = _clip_plain(_shorten_path(str(workspace)), max_left)
+    left.append(theme.paint(MUTED, cwd))
+    if session:
+        left.append(theme.paint(MUTED, _clip_plain(f"Session: {session}", max_left)))
+
+    left_width = max((visible_len(line) for line in left), default=0) if two_col else 0
+    left_width = min(left_width, max_left)
+    right_width = max(24, inner - left_width - gap) if two_col else inner
+
+    right: List[str] = [theme.paint(AMBER, "Available Tools", bold=True)]
+    right.extend(_tool_group_lines(list(tools), right_width, theme))
+    right.append("")
+    right.append(theme.paint(AMBER, "Available Skills", bold=True))
+    if skills:
+        packed: List[str] = []
+        row: List[str] = []
+        used = 0
+        for name in list(skills):
+            extra = len(name) + (2 if row else 0)
+            if used + extra > right_width and row:
+                packed.append(theme.paint(TEXT, ", ".join(row)))
+                row, used = [name], len(name)
+            else:
+                row.append(name)
+                used += extra
+        if row:
+            packed.append(theme.paint(TEXT, ", ".join(row)))
+        right.extend(packed)
+    else:
+        right.append(theme.paint(MUTED, "No skills installed"))
+    right.append("")
+    tool_count = len(list(tools))
+    skill_count = len(list(skills))
+    summary = (
+        f"{tool_count} tool{'s' if tool_count != 1 else ''} · "
+        f"{skill_count} skill{'s' if skill_count != 1 else ''} · /help for commands"
+    )
+    right.append(theme.paint(DARKGOLD, _clip_plain(summary, right_width)))
+
+    if two_col:
+        rows = max(len(left), len(right))
+        content: List[str] = []
+        for index in range(rows):
+            left_row = left[index] if index < len(left) else ""
+            right_row = right[index] if index < len(right) else ""
+            pad = max(0, left_width + gap - visible_len(left_row))
+            content.append(left_row + " " * pad + right_row)
+    else:
+        content = left + [""] + right
+
+    title = f"Helix Agent v{version}" if version else "Helix Agent"
+    for line in _box(title, content, theme, width):
+        print(line)
+    print()
+    print(theme.paint(
+        MUTED,
+        "  Type a prompt to begin · Tab completes commands · ↑/↓ recalls · Ctrl+C cancels",
+    ))
+    print()
+
+
+# ── Status helpers ──────────────────────────────────────────────────────────
 
 def info(text: str, theme: Optional[Theme] = None) -> None:
     theme = theme or Theme()
-    print(f"{theme.paint(CYAN, '◆')} {text}")
+    print(f"{theme.paint(AMBER, '●')} {text}")
 
 
 def warn(text: str, theme: Optional[Theme] = None) -> None:
@@ -165,12 +446,14 @@ def _print(text: str) -> None:
     print(text)
 
 
+# ── Spinner ─────────────────────────────────────────────────────────────────
+
 class Spinner:
-    """Braille spinner with cycling colour; context manager friendly."""
+    """Braille spinner with elapsed-time display; context manager friendly."""
 
     FRAMES = "⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏"
 
-    def __init__(self, label: str = "thinking", theme: Optional[Theme] = None):
+    def __init__(self, label: str = "Working", theme: Optional[Theme] = None):
         self.theme = theme or Theme()
         self.label = label
         self.enabled = self.theme.enabled
@@ -185,11 +468,14 @@ class Spinner:
 
     def _run(self) -> None:
         index = 0
+        started = time.monotonic()
         while not self._stop.is_set():
             frame = self.FRAMES[index % len(self.FRAMES)]
-            color = GRADIENT[index % len(GRADIENT)]
-            dots = "." * (1 + (index // 3) % 3)
-            sys.stdout.write(f"\r\033[2K{color}{frame} {self.label}{dots}{RESET}")
+            elapsed = time.monotonic() - started
+            sys.stdout.write(
+                f"\r\033[2K{AMBER}{frame} {RESET}{TEXT}{self.label}{RESET}"
+                f"{DIM}{MUTED} · {elapsed:.1f}s{RESET}"
+            )
             sys.stdout.flush()
             index += 1
             self._stop.wait(0.08)
@@ -202,7 +488,8 @@ class Spinner:
             if self._thread is not None:
                 self._thread.join(timeout=1.0)
         if message:
-            print(self.theme.paint(CYAN, f"● {message}"))
+            print(self.theme.paint(GREEN, f"✓ {message}"))
+
 
     def __enter__(self):
         self.start()
@@ -214,8 +501,9 @@ class Spinner:
 
 
 def typewriter(text: str, theme: Optional[Theme] = None, speed: float = 0.004) -> None:
+    """Legacy compatibility helper; answers are now rendered instantly."""
     theme = theme or Theme()
-    if not theme.enabled or len(text) > 4000:
+    if not theme.enabled or len(text) > 4000 or speed <= 0:
         print(text)
         return
     for start in range(0, len(text), 4):
@@ -226,42 +514,401 @@ def typewriter(text: str, theme: Optional[Theme] = None, speed: float = 0.004) -
     sys.stdout.flush()
 
 
+# ── Markdown rendering ──────────────────────────────────────────────────────
+
+_INLINE_RE = re.compile(
+    r"(\*\*[^*\n]+\*\*|`[^`\n]+`|(?<!\*)\*[^*\n]+\*(?!\*)|\[[^\]\n]+\]\([^)\s]+\))"
+)
+
+
+def _inline_segments(line: str) -> List[Tuple[str, str]]:
+    segments: List[Tuple[str, str]] = []
+    position = 0
+    for match in _INLINE_RE.finditer(line):
+        if match.start() > position:
+            segments.append((line[position:match.start()], "text"))
+        token = match.group(0)
+        if token.startswith("**"):
+            segments.append((token[2:-2], "bold"))
+        elif token.startswith("`"):
+            segments.append((token[1:-1], "code"))
+        elif token.startswith("["):
+            label, _, target = token[1:-1].partition("](")
+            segments.append((label, "text"))
+            segments.append((f" ({target})", "muted"))
+        else:
+            segments.append((token[1:-1], "italic"))
+        position = match.end()
+    if position < len(line):
+        segments.append((line[position:], "text"))
+    return segments
+
+
+def _render_segment(theme: Theme, kind: str, text: str) -> str:
+    if kind == "bold":
+        return theme.paint(TEXT, text, bold=True)
+    if kind == "code":
+        return theme.paint(AMBER, text)
+    if kind == "muted":
+        return theme.paint(MUTED, text)
+    if kind == "italic":
+        return theme.paint(MUTED, text, dim=True)
+    return theme.paint(TEXT, text)
+
+
+def _rstrip_segments(segments: List[Tuple[str, str]]) -> List[Tuple[str, str]]:
+    while segments and segments[-1][0].isspace():
+        segments.pop()
+    if segments:
+        text, kind = segments[-1]
+        stripped = text.rstrip()
+        if stripped != text:
+            segments[-1] = (stripped, kind)
+            if not stripped:
+                segments.pop()
+    return segments
+
+
+def _wrap_segments(
+    segments: List[Tuple[str, str]], width: int, indent: str = ""
+) -> List[List[Tuple[str, str]]]:
+    width = max(8, width)
+    lines: List[List[Tuple[str, str]]] = []
+    current: List[Tuple[str, str]] = []
+    used = 0
+    if indent:
+        current.append((indent, "text"))
+        used = len(indent)
+    for text, kind in segments:
+        for token in re.findall(r"\S+|\s+", text):
+            if token.isspace():
+                if used + len(token) > width:
+                    lines.append(_rstrip_segments(current))
+                    current, used = [], 0
+                    if indent:
+                        current.append((indent, "text"))
+                        used = len(indent)
+                else:
+                    current.append((token, kind))
+                    used += len(token)
+                continue
+            if used + len(token) > width and used > (len(indent) if indent else 0):
+                lines.append(_rstrip_segments(current))
+                current, used = [], 0
+                if indent:
+                    current.append((indent, "text"))
+                    used = len(indent)
+            while len(token) > max(1, width - used):
+                take = max(1, width - used)
+                current.append((token[:take], kind))
+                lines.append(_rstrip_segments(current))
+                token = token[take:]
+                current, used = [], 0
+                if indent:
+                    current.append((indent, "text"))
+                    used = len(indent)
+            current.append((token, kind))
+            used += len(token)
+    if current or not lines:
+        lines.append(_rstrip_segments(current))
+    return lines
+
+
+def render_markdown(text: str, width: int, theme: Optional[Theme] = None) -> List[str]:
+    """Render a practical Markdown subset into ANSI-styled terminal lines."""
+    theme = theme or Theme()
+    width = max(20, width)
+    out: List[str] = []
+    code_lines: List[str] = []
+    in_code = False
+
+    def flush_code() -> None:
+        if not code_lines:
+            return
+        budget = max(10, width - 2)
+        for raw in code_lines:
+            if not raw.strip():
+                out.append("")
+                continue
+            for index in range(0, max(1, len(raw)), budget):
+                out.append(
+                    theme.paint(BRONZE, "│ ")
+                    + theme.paint(TEXT, raw[index:index + budget])
+                )
+        code_lines.clear()
+
+    for raw in text.replace("\r\n", "\n").expandtabs(4).split("\n"):
+        stripped = raw.strip()
+        if stripped.startswith("```"):
+            if in_code:
+                flush_code()
+                in_code = False
+            else:
+                flush_code()
+                in_code = True
+            continue
+        if in_code:
+            code_lines.append(raw)
+            continue
+        if not stripped:
+            out.append("")
+            continue
+        if re.fullmatch(r"(?:[-*_]\s*){3,}", stripped):
+            out.append(theme.paint(FAINT, "─" * min(width, 40)))
+            continue
+        heading = re.match(r"^(#{1,6})\s+(.*)$", raw)
+        if heading:
+            level = len(heading.group(1))
+            title = heading.group(2).strip()
+            if level == 1:
+                out.append(theme.paint(GOLD, title, bold=True))
+            elif level == 2:
+                out.append(theme.paint(AMBER, title, bold=True))
+            else:
+                out.append(theme.paint(TEXT, title, bold=True))
+            continue
+        quote = re.match(r"^\s*>\s?(.*)$", raw)
+        if quote:
+            content = quote.group(1)
+            for line in _wrap_segments(_inline_segments(content), width - 2, indent="│ "):
+                out.append("".join(
+                    theme.paint(FAINT if text.startswith("│ ") else MUTED, text, dim=True)
+                    for text, _kind in line
+                ))
+            continue
+        bullet = re.match(r"^(\s*)[-*+]\s+(.*)$", raw)
+        if bullet:
+            lead, content = bullet.group(1), bullet.group(2)
+            indent = " " * len(lead) + "  "
+            segments = _inline_segments(content)
+            wrapped = _wrap_segments(segments, width, indent=indent)
+            for index, line in enumerate(wrapped):
+                prefix = lead + "• "
+                if index == 0:
+                    prefix = lead + theme.paint(AMBER, "•") + " "
+                    first = line
+                    if first and first[0][0] == indent:
+                        first = first[1:]
+                    rendered = prefix + "".join(
+                        _render_segment(theme, kind, text) for text, kind in first
+                    )
+                else:
+                    rendered = "".join(
+                        _render_segment(theme, kind, text) for text, kind in line
+                    )
+                out.append(rendered)
+            continue
+        numbered = re.match(r"^(\s*\d+[.)]\s+)(.*)$", raw)
+        if numbered:
+            marker, content = numbered.group(1), numbered.group(2)
+            segments = _inline_segments(content)
+            wrapped = _wrap_segments(segments, width, indent=" " * len(marker))
+            for index, line in enumerate(wrapped):
+                if index == 0:
+                    first = line
+                    if first and first[0][0] == " " * len(marker):
+                        first = first[1:]
+                    out.append(
+                        theme.paint(MUTED, marker)
+                        + "".join(_render_segment(theme, kind, text) for text, kind in first)
+                    )
+                else:
+                    out.append("".join(
+                        _render_segment(theme, kind, text) for text, kind in line
+                    ))
+            continue
+        for line in _wrap_segments(_inline_segments(raw), width):
+            out.append("".join(
+                _render_segment(theme, kind, text) for text, kind in line
+            ))
+
+    if in_code:
+        flush_code()
+    while out and out[-1] == "":
+        out.pop()
+    return out
+
+
+# ── Transcript rendering ────────────────────────────────────────────────────
+
+def print_user(text: str, theme: Optional[Theme] = None) -> None:
+    """Echo a submitted prompt the way Hermes renders it in scrollback."""
+    theme = theme or Theme()
+    if not text:
+        return
+    print()
+    lines = text.replace("\r\n", "\n").split("\n")
+    print(theme.paint(AMBER, "❯ ", bold=True) + theme.paint(TEXT, lines[0], bold=True))
+    for line in lines[1:]:
+        print(theme.paint(AMBER, "  ") + theme.paint(TEXT, line))
+    print(theme.paint(AMBER, "─" * 40))
+
+
 def print_assistant(text: str, animate: bool = True,
                     theme: Optional[Theme] = None) -> None:
     theme = theme or Theme()
     if not text:
         return
+    width = max(24, min(terminal_width() - 2, 100))
     print()
-    print(theme.gradient("╭─ ✧ HELIX"))
-    if animate:
-        typewriter(text, theme)
-    else:
-        print(text)
-    print(theme.paint(MUTED, "╰─"))
+    print(theme.paint(AMBER, "─" * 40))
+    print(theme.paint(AMBER, f"{BRAND_GLYPH} {BRAND}", bold=True))
+    for line in render_markdown(text, width, theme):
+        print(line)
+    print(theme.paint(AMBER, "─" * 40))
 
 
-def print_tool_call(name: str, arguments: dict, theme: Optional[Theme] = None) -> None:
-    import json
+class StreamPrinter:
+    """Print a model answer live as tokens arrive, framed like a transcript turn."""
 
+    def __init__(self, theme: Optional[Theme] = None) -> None:
+        self.theme = theme or Theme()
+        self.started = False
+        self.text = ""
+        self._at_line_start = True
+
+    def start(self) -> None:
+        self.started = False
+        self.text = ""
+        self._at_line_start = True
+
+    def _open(self) -> None:
+        if self.started:
+            return
+        print()
+        print(self.theme.paint(AMBER, "─" * 40))
+        print(self.theme.paint(AMBER, f"{BRAND_GLYPH} {BRAND}", bold=True))
+        self.started = True
+
+    def on_delta(self, delta: str) -> None:
+        if not delta:
+            return
+        self._open()
+        sys.stdout.write(self.theme.paint(TEXT, delta))
+        sys.stdout.flush()
+        self.text += delta
+        self._at_line_start = delta.endswith("\n")
+
+    def finish(self, turn_text: str = "") -> None:
+        if not self.started:
+            if turn_text:
+                print_assistant(turn_text, animate=False, theme=self.theme)
+            return
+        if not self._at_line_start:
+            sys.stdout.write("\n")
+            sys.stdout.flush()
+        print(self.theme.paint(AMBER, "─" * 40))
+
+
+_TOOL_STARTED: Dict[str, List[float]] = {}
+
+_TOOL_META = {
+    "read_file": ("📖", "Read"),
+    "write_file": ("✍️", "Write"),
+    "append_file": ("✍️", "Append"),
+    "list_dir": ("📁", "List"),
+    "search_files": ("🔎", "Search"),
+    "fetch_url": ("🌐", "Fetch"),
+    "run_command": ("💻", "Run"),
+    "load_skill": ("📚", "Load skill"),
+    "list_skills": ("📚", "List skills"),
+    "remember": ("🧠", "Remember"),
+    "remember_user": ("🧠", "Remember user"),
+    "delegate_task": ("🤝", "Delegate"),
+    "web_search": ("🔎", "Web search"),
+    "replace_in_file": ("✏️", "Edit"),
+}
+
+
+def _tool_detail(name: str, arguments: Optional[dict]) -> str:
+    args = arguments or {}
+    try:
+        if name in ("read_file", "write_file", "append_file"):
+            return str(args.get("path", ""))
+        if name == "list_dir":
+            return str(args.get("path") or ".")
+        if name == "search_files":
+            return str(args.get("pattern", ""))
+        if name == "fetch_url":
+            return str(args.get("url", ""))
+        if name == "run_command":
+            return " ".join(str(args.get("command", "")).split())[:60]
+        if name == "load_skill":
+            return str(args.get("name", ""))
+        if name == "web_search":
+            return " ".join(str(args.get("query", "")).split())[:60]
+        if name == "replace_in_file":
+            return str(args.get("path", ""))
+        if name == "delegate_task":
+            return " ".join(str(args.get("task", "")).split())[:60]
+        if name in ("remember", "remember_user"):
+            text = args.get("text") or args.get("note") or args.get("fact") or ""
+            return " ".join(str(text).split())[:48]
+        if args:
+            import json
+            return json.dumps(args, ensure_ascii=False)[:60]
+    except Exception:
+        return ""
+    return ""
+
+
+def print_tool_call(name: str, arguments: dict, theme: Optional[Theme] = None,
+                    key: Optional[str] = None) -> None:
+    """Record when a tool started; the completed row is printed on result."""
+    _TOOL_STARTED.setdefault(key or name, []).append(time.monotonic())
+
+
+def _pop_tool_duration(key: str) -> float:
+    starts = _TOOL_STARTED.get(key)
+    if starts:
+        return max(0.0, time.monotonic() - starts.pop(0))
+    return 0.0
+
+
+def tool_row(
+    name: str,
+    arguments: Optional[dict],
+    content: str,
+    is_error: bool = False,
+    duration: float = 0.0,
+    theme: Optional[Theme] = None,
+) -> str:
+    """Render one completed tool call as a single compact row."""
     theme = theme or Theme()
-    pretty = json.dumps(arguments, ensure_ascii=False)
-    if len(pretty) > 220:
-        pretty = pretty[:217] + "..."
-    print(theme.paint(CYAN, f"  ┌─ tool · {name}"))
-    print(theme.paint(MUTED, f"  │ {pretty}"))
+    icon, verb = _TOOL_META.get(name, ("●", name.replace("_", " ").capitalize() if name else "Tool"))
+    mark = theme.paint(RED, "✗") if is_error else icon
+    row = f"  {mark} {theme.paint(TEXT, verb, bold=True)}"
+    detail = _tool_detail(name, arguments)
+    if detail:
+        row += " " + theme.paint(TEXT, detail)
+    if duration >= 0.1:
+        row += "  " + theme.paint(MUTED, f"{duration:.1f}s")
+    if is_error:
+        suffix = "error"
+        text = str(content or "").strip().splitlines()
+        if text:
+            first = text[0]
+            if first.startswith("exit code "):
+                suffix = first
+            elif len(first) <= 48:
+                suffix = first
+        row += "  " + theme.paint(RED, f"[{suffix}]")
+    return row
 
 
 def print_tool_result(content: str, is_error: bool = False,
-                      theme: Optional[Theme] = None, name: str = "") -> None:
+                      theme: Optional[Theme] = None, name: str = "",
+                      arguments: Optional[dict] = None,
+                      duration: Optional[float] = None,
+                      key: Optional[str] = None) -> None:
     theme = theme or Theme()
-    status = theme.paint(RED, "✗ failed") if is_error else theme.paint(GREEN, "✓ complete")
-    label = f" · {name}" if name else ""
-    print(f"  {theme.paint(MUTED, '└─')} {status}{label}")
-    lines = str(content).rstrip().splitlines() or ["(no output)"]
-    for line in lines[:30]:
-        print(theme.paint(MUTED, f"     │ {line[:200]}"))
-    if len(lines) > 30:
-        print(theme.paint(MUTED, f"     │ … {len(lines) - 30} more line(s)"))
+    if duration is None:
+        duration = _pop_tool_duration(key or name)
+    print(tool_row(name, arguments, content, is_error, duration, theme))
+    if is_error:
+        lines = str(content).rstrip().splitlines()
+        for line in lines[1:5]:
+            print(theme.paint(RED, "    │ " + line[:160], dim=True))
 
 
 def confirm(question: str) -> bool:
@@ -273,8 +920,42 @@ def confirm(question: str) -> bool:
     return answer.strip().lower() in ("y", "yes")
 
 
+def print_help(rows: Sequence[str], theme: Optional[Theme] = None) -> None:
+    """Render the slash-command table in a tidy two-column layout."""
+    theme = theme or Theme()
+    parsed = []
+    for row in rows:
+        parts = re.split(r"\s{2,}", row.strip(), maxsplit=1)
+        command = parts[0]
+        description = parts[1].strip() if len(parts) > 1 else ""
+        parsed.append((command, description))
+    width = max((len(command) for command, _ in parsed), default=10)
+    print(theme.paint(AMBER, "Commands", bold=True))
+    for command, description in parsed:
+        print(
+            "  "
+            + theme.paint(GOLD, f"{command:<{width}}")
+            + "  "
+            + theme.paint(MUTED, description)
+        )
+
+
+def turn_footer(elapsed: float, tool_calls: int = 0, errors: int = 0,
+                theme: Optional[Theme] = None) -> None:
+    """``─ 3.4s · 2 tool calls · 7:02 AM`` closing each turn, Hermes style."""
+    theme = theme or Theme()
+    parts = [f"{elapsed:.1f}s"]
+    if tool_calls:
+        parts.append(f"{tool_calls} tool call{'s' if tool_calls != 1 else ''}")
+    if errors:
+        parts.append(f"{errors} error{'s' if errors != 1 else ''}")
+    now = datetime.now()
+    clock = now.strftime("%I:%M %p").lstrip("0")
+    print(theme.paint(MUTED, "─ " + " · ".join(parts) + f" · {clock}"))
+
+
 def streaming_status(provider: str, model: str, theme: Optional[Theme] = None) -> None:
-    """Print a one-line animated progress bar under the spinner during requests."""
+    """Print a one-line animated progress bar; kept for compatibility."""
     theme = theme or Theme()
     if not theme.enabled:
         return

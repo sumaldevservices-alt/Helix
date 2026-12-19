@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from typing import Any, Dict, List, Optional
 
 from helix.providers.base import (
@@ -15,14 +16,22 @@ from helix.providers.base import (
 class AnthropicProvider(BaseProvider):
     name = "anthropic"
 
-    def complete(
+    def _url(self) -> str:
+        return (self.base_url or "https://api.anthropic.com") + "/v1/messages"
+
+    def _headers(self) -> Dict[str, str]:
+        headers = {"anthropic-version": "2023-06-01"}
+        if self.api_key:
+            headers["x-api-key"] = self.api_key
+        return headers
+
+    def _payload(
         self,
         messages: List[Message],
-        system: str = "",
-        tools: Optional[List[Dict[str, Any]]] = None,
-        max_tokens: Optional[int] = None,
-    ) -> Turn:
-        url = (self.base_url or "https://api.anthropic.com") + "/v1/messages"
+        system: str,
+        tools: Optional[List[Dict[str, Any]]],
+        max_tokens: Optional[int],
+    ) -> Dict[str, Any]:
         payload: Dict[str, Any] = {
             "model": self.model,
             "max_tokens": max_tokens or self.max_tokens,
@@ -42,11 +51,108 @@ class AnthropicProvider(BaseProvider):
                 }
                 for tool in tools
             ]
+        return payload
 
-        headers = {"anthropic-version": "2023-06-01"}
-        if self.api_key:
-            headers["x-api-key"] = self.api_key
-        return self._parse(self._post_json(url, headers, payload))
+    def complete(
+        self,
+        messages: List[Message],
+        system: str = "",
+        tools: Optional[List[Dict[str, Any]]] = None,
+        max_tokens: Optional[int] = None,
+    ) -> Turn:
+        payload = self._payload(messages, system, tools, max_tokens)
+        return self._parse(self._post_json(self._url(), self._headers(), payload))
+
+    def stream(
+        self,
+        messages: List[Message],
+        system: str = "",
+        tools: Optional[List[Dict[str, Any]]] = None,
+        max_tokens: Optional[int] = None,
+        on_text=None,
+    ) -> Turn:
+        payload = self._payload(messages, system, tools, max_tokens)
+        payload["stream"] = True
+        blocks: Dict[int, Dict[str, Any]] = {}
+        stop_reason = None
+        usage: Dict[str, Any] = {}
+
+        def on_event(event: Dict[str, Any]) -> None:
+            nonlocal stop_reason
+            kind = event.get("type")
+            if kind == "message_start":
+                message = event.get("message") or {}
+                if isinstance(message.get("usage"), dict):
+                    usage.update(message["usage"])
+            elif kind == "content_block_start":
+                index = event.get("index", len(blocks))
+                block = event.get("content_block") or {}
+                if block.get("type") == "tool_use":
+                    blocks[index] = {
+                        "type": "tool_use",
+                        "id": str(block.get("id") or ""),
+                        "name": str(block.get("name") or ""),
+                        "partial": "",
+                    }
+                else:
+                    blocks[index] = {
+                        "type": "text",
+                        "text": str(block.get("text") or ""),
+                    }
+            elif kind == "content_block_delta":
+                index = event.get("index", 0)
+                delta = event.get("delta") or {}
+                entry = blocks.setdefault(index, {"type": "text", "text": ""})
+                if delta.get("type") == "text_delta":
+                    piece = str(delta.get("text") or "")
+                    entry["text"] = entry.get("text", "") + piece
+                    if piece and on_text is not None:
+                        on_text(piece)
+                elif delta.get("type") == "input_json_delta":
+                    entry["partial"] = entry.get("partial", "") + str(
+                        delta.get("partial_json") or ""
+                    )
+            elif kind == "message_delta":
+                delta = event.get("delta") or {}
+                if delta.get("stop_reason"):
+                    stop_reason = delta["stop_reason"]
+                if isinstance(event.get("usage"), dict):
+                    usage.update(event["usage"])
+
+        self._stream_sse(self._url(), self._headers(), payload, on_event)
+        text_parts: List[str] = []
+        tool_calls: List[ToolCall] = []
+        for index in sorted(blocks):
+            block = blocks[index]
+            if block.get("type") == "tool_use":
+                partial = block.get("partial") or ""
+                try:
+                    args = json.loads(partial) if partial else {}
+                except (json.JSONDecodeError, TypeError):
+                    args = {}
+                if not isinstance(args, dict):
+                    args = {}
+                tool_calls.append(
+                    ToolCall(
+                        id=block.get("id") or f"toolu_{len(tool_calls)}",
+                        name=block.get("name", ""),
+                        arguments=args,
+                    )
+                )
+            elif block.get("text"):
+                text_parts.append(block["text"])
+        if tool_calls or stop_reason == "tool_use":
+            stop = "tool_use"
+        elif stop_reason == "max_tokens":
+            stop = "max_tokens"
+        else:
+            stop = "end_turn"
+        return Turn(
+            text="\n".join(part for part in text_parts if part),
+            tool_calls=tool_calls,
+            stop_reason=stop,
+            usage=usage,
+        )
 
     @staticmethod
     def _build_messages(messages: List[Message]) -> List[Dict[str, Any]]:

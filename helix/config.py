@@ -4,9 +4,9 @@ from __future__ import annotations
 
 import json
 import os
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, field
 from pathlib import Path
-from typing import Any, Optional
+from typing import Any, Dict, Optional
 
 from helix.providers import PRESETS, build_provider, normalize_provider
 
@@ -21,6 +21,9 @@ CONFIG_KEYS = (
     "system",
     "allow_shell",
     "typewriter",
+    "stream",
+    "mcp_servers",
+    "gateway",
 )
 
 DEFAULT_SYSTEM = (
@@ -41,6 +44,11 @@ class Settings:
     system: str = DEFAULT_SYSTEM
     allow_shell: bool = False
     typewriter: bool = True
+    stream: bool = True
+    #: MCP servers keyed by name: {"name": {"command": "...", "args": [...], "env": {...}}}
+    mcp_servers: Dict[str, Any] = field(default_factory=dict)
+    #: Gateway settings, for example {"telegram": {"token_env": "TELEGRAM_BOT_TOKEN"}}
+    gateway: Dict[str, Any] = field(default_factory=dict)
 
 
 @dataclass
@@ -70,8 +78,16 @@ def _coerce(key: str, value: str) -> Any:
         return int(value)
     if key == "temperature":
         return float(value)
-    if key in ("allow_shell", "typewriter"):
+    if key in ("allow_shell", "typewriter", "stream"):
         return str(value).strip().lower() in ("1", "true", "yes", "on")
+    if key in ("mcp_servers", "gateway"):
+        try:
+            parsed = json.loads(value)
+        except (TypeError, json.JSONDecodeError) as exc:
+            raise ValueError(f"expected a JSON object: {exc}")
+        if not isinstance(parsed, dict):
+            raise ValueError("expected a JSON object")
+        return parsed
     return value
 
 
@@ -86,6 +102,7 @@ ENV_MAP = {
     "HELIX_SYSTEM": "system",
     "HELIX_ALLOW_SHELL": "allow_shell",
     "HELIX_TYPEWRITER": "typewriter",
+    "HELIX_STREAM": "stream",
 }
 
 

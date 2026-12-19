@@ -13,6 +13,19 @@ from helix.providers.base import ImageData, Message, ToolCall
 NAME_RE = re.compile(r"^[A-Za-z0-9_.-]{1,64}$")
 
 
+def _snippet(text: str, terms: List[str], width: int = 120) -> str:
+    """Return a one-line excerpt around the first matching term."""
+    lower = text.lower()
+    positions = [lower.find(term) for term in terms if lower.find(term) >= 0]
+    index = min(positions) if positions else 0
+    start = max(0, index - 40)
+    end = min(len(text), start + width)
+    piece = " ".join(text[start:end].split())
+    prefix = "…" if start > 0 else ""
+    suffix = "…" if end < len(text) else ""
+    return f"{prefix}{piece}{suffix}"
+
+
 class SessionError(Exception):
     """Raised for invalid, missing or unreadable sessions."""
 
@@ -152,6 +165,66 @@ class SessionStore:
     def latest(self) -> Optional[str]:
         rows = self.list()
         return rows[0]["name"] if rows else None
+
+    def search(self, query: str, limit: int = 20) -> List[Dict[str, Any]]:
+        """Search every saved session for matching messages.
+
+        Returns hits ordered by relevance (phrase and term matches) and recency:
+        ``{"session", "message_index", "role", "snippet", "score", "saved_at",
+        "provider", "model"}``.
+        """
+        query = " ".join((query or "").split())
+        if not query or not self.folder.exists():
+            return []
+        phrase = query.lower()
+        terms = [
+            term for term in re.findall(r"[a-z0-9_]+", phrase) if len(term) > 1
+        ] or [phrase]
+        hits: List[Dict[str, Any]] = []
+        for path in sorted(self.folder.glob("*.json")):
+            try:
+                with open(path, "r", encoding="utf-8") as f:
+                    data = json.load(f)
+            except (OSError, json.JSONDecodeError):
+                continue
+            if not isinstance(data, dict):
+                continue
+            name = str(data.get("name") or path.stem)
+            saved_at = int(data.get("saved_at") or 0)
+            meta = data.get("meta") if isinstance(data.get("meta"), dict) else {}
+            for index, item in enumerate(data.get("messages") or []):
+                if not isinstance(item, dict):
+                    continue
+                parts = [str(item.get("content") or "")]
+                for result in item.get("tool_results") or []:
+                    if isinstance(result, dict):
+                        parts.append(str(result.get("content") or ""))
+                text = "\n".join(part for part in parts if part)
+                lower = text.lower()
+                matched = [term for term in terms if term in lower]
+                if not matched:
+                    continue
+                score = len(matched) * 2
+                if phrase in lower:
+                    score += 4
+                score += min(lower.count(matched[0]), 3)
+                role = str(item.get("role") or "")
+                if item.get("tool_results") and not item.get("content"):
+                    role = "tool"
+                hits.append(
+                    {
+                        "session": name,
+                        "message_index": index,
+                        "role": role,
+                        "snippet": _snippet(text, matched),
+                        "score": score,
+                        "saved_at": saved_at,
+                        "provider": str(meta.get("provider") or ""),
+                        "model": str(meta.get("model") or ""),
+                    }
+                )
+        hits.sort(key=lambda hit: (-hit["score"], -hit["saved_at"], hit["message_index"]))
+        return hits[: max(1, int(limit))]
 
     def export_text(self, name: str) -> str:
         data = self.load(name)

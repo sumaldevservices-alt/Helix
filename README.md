@@ -11,59 +11,53 @@
 
 ## Quick install
 
-Helix needs Python 3.10+ to run, but after a one-time install you can use the simple `helix` command—no need to type Python each time. It has no third-party runtime dependencies. Hosted models need a provider API key; Ollama can use a local model.
+One command installs Helix for your user and starts the setup wizard. You only need Python 3.10+ (and `curl`); there is no `git clone`, no `cd`, and no `pip install` step. Helix has no third-party runtime dependencies.
 
 ### macOS, Linux, or WSL2
 
-Install Python 3.10+ and Git if needed. Examples:
+```bash
+curl -fsSL https://raw.githubusercontent.com/sumaldevservices-alt/Helix/main/install.sh | bash
+```
+
+### Windows (PowerShell)
+
+```powershell
+irm https://raw.githubusercontent.com/sumaldevservices-alt/Helix/main/install.ps1 | iex
+```
+
+The installer downloads the source into `~/.helix/app`, creates a `helix` launcher in `~/.helix/bin`, adds that folder to your `PATH`, and runs the interactive setup wizard when a terminal is available. Open a new terminal after installation (or `source ~/.bashrc`), then type:
+
+```bash
+helix
+```
+
+If Python 3.10+ is missing, install it first:
 
 ```bash
 # macOS with Homebrew
-brew install python git
+brew install python
 
 # Debian / Ubuntu / WSL2
-sudo apt update
-sudo apt install git python3
+sudo apt update && sudo apt install python3
 ```
 
-Clone and install Helix once for your user:
+### Manual install (optional)
+
+If you prefer a regular checkout:
 
 ```bash
 git clone https://github.com/sumaldevservices-alt/Helix.git
 cd Helix
-python3 --version
 python3 -m pip install --user .
 helix
 ```
 
-The first bare `helix` command opens the setup wizard. After setup, bare `helix` starts chat; use `helix setup` any time to change providers. If your shell says `helix: command not found`, add Python's user scripts directory to `PATH` and reopen the terminal. Some older Linux releases ship Python below 3.10; install a newer release before continuing.
+On Windows use `py -3 -m pip install --user .` instead. If `helix` is not found, add Python's user scripts directory to `PATH` and reopen the terminal. Some older Linux distributions ship Python below 3.10; install a newer release first. On Android Termux, install `pkg install git python` and run the same manual steps with `python -m pip install --user .`.
 
-### Windows (PowerShell)
-
-Install [Python 3.10+](https://www.python.org/downloads/windows/) and [Git](https://git-scm.com/download/win) if needed:
-
-```powershell
-git clone https://github.com/sumaldevservices-alt/Helix.git
-Set-Location Helix
-py -3 --version
-py -3 -m pip install --user .
-helix
-```
-
-If Windows cannot find `helix`, add Python's user `Scripts` folder to `PATH` and reopen PowerShell. From the checkout, `py -3 -m helix` is a fallback.
-
-### Android (Termux)
-
-Termux instructions are not separately tested. Where Termux provides Python 3.10+ and pip, install and run Helix like this:
+### Updating
 
 ```bash
-pkg update
-pkg install git python
-python --version
-git clone https://github.com/sumaldevservices-alt/Helix.git
-cd Helix
-python -m pip install --user .
-helix
+helix update                # updates the installer-managed copy in ~/.helix/app
 ```
 
 ### Start chatting or use a command
@@ -96,10 +90,18 @@ In PowerShell, set the key with `$env:OPENROUTER_API_KEY = "your-key"` and run t
 
 | Capability | Details |
 | --- | --- |
+| Hermes-style terminal UI | Gold-on-dark theme, hero banner, transcript rules, Markdown rendering, one-line tool rows with timing, live spinner and per-turn footer. |
+| One-command installer | `install.sh` / `install.ps1` download Helix, add a `helix` launcher to PATH, launch setup and support `helix update`. |
+| Live streaming | Answers stream token by token from OpenAI-compatible, Anthropic and Gemini endpoints (`stream` setting, on by default). |
+| Input shortcuts | `@path` attaches workspace files, `!command` runs a shell command, and a trailing `\` continues a prompt on the next line. |
 | Multiple providers | Built-in options for Anthropic, Gemini, OpenAI, OpenRouter, Groq, Mistral, DeepSeek, xAI, and Ollama, plus other OpenAI-compatible APIs through `custom`. |
-| Workspace tools | Read, write, append, list, and search files within the chosen workspace; fetch text from HTTP(S) URLs. |
+| Workspace tools | Read, write, append, edit (`replace_in_file`), list and search files within the chosen workspace; search the web (`web_search`) and fetch text from HTTP(S) URLs. |
+| Sub-agents | `delegate_task` hands a self-contained side task to an isolated worker loop and returns only its report. |
+| MCP tools | Connect stdio Model Context Protocol servers; their tools appear as `mcp_<server>_<tool>`. |
 | Optional shell | Shell commands are opt-in and approval-gated by default. |
-| Sessions | Save and resume conversations, inspect them, export them, or delete them. |
+| Sessions | Save and resume conversations, inspect them, export them, search across them (`helix search` or `/search`), or delete them. |
+| Context compaction | `/compact` (and automatic compaction for very long histories) summarizes older messages to keep the context small. |
+| Telegram gateway | `helix gateway telegram` long-polls a bot and keeps one saved session per chat. |
 | Images | Attach local JPEG, PNG, GIF, or WebP images to requests. |
 | Agent Skills | Browse and install curated skills, create local skills, and review drafts before activating them. |
 | Persistent memory | Keep agent notes and user preferences in local Markdown files. |
@@ -269,6 +271,42 @@ Exports include schedule definitions, not run history or pending retry state. Im
 
 The scheduler must remain running for jobs to fire. On Linux, configure it as a systemd service to start after reboot; on macOS or Windows, use the platform's service manager. The service needs the same provider configuration and a writable Helix home directory as your interactive shell.
 
+## Streaming, sub-agents, MCP and search
+
+Answers stream as they arrive for OpenAI-compatible, Anthropic and Gemini providers. Turn streaming off with `helix config set stream false` or `HELIX_STREAM=0` (for example in scripts that parse output).
+
+`delegate_task` lets the agent hand a focused side task to an isolated sub-agent with its own conversation and workspace tools; only the final report returns to the main thread.
+
+Connect Model Context Protocol servers over stdio and their tools become regular Helix tools:
+
+```bash
+helix mcp add fs npx -y @modelcontextprotocol/server-filesystem /tmp/demo
+helix mcp            # list configured servers and their tools
+helix mcp remove fs
+```
+
+Search saved sessions from the shell or inside chat:
+
+```bash
+helix search "kubernetes deploy"
+```
+
+```text
+❯ /search kubernetes deploy
+❯ /compact
+```
+
+`web_search` uses DuckDuckGo's HTML endpoint and returns titles, links and snippets; `replace_in_file` applies exact-match edits inside the workspace.
+
+Run Helix from Telegram with long polling — one saved session per chat, `/new` starts fresh:
+
+```bash
+export TELEGRAM_BOT_TOKEN="123456:ABC..."
+helix gateway telegram
+```
+
+The gateway token can also live under `gateway.telegram.token_env` or `gateway.telegram.token` in `config.json`.
+
 ## Configuration
 
 Settings are stored in `~/.helix/config.json`; set `HELIX_HOME` to use another directory. Run the setup wizard or update individual settings from the CLI:
@@ -279,7 +317,7 @@ helix config set model gpt-4o-mini
 helix config
 ```
 
-Environment variables can configure provider, model, API key, base URL, tool limits, temperature, system prompt, shell access, and terminal output. Provider-specific key variables are listed above. API keys are masked in `config` and `doctor` output. On POSIX systems, keys saved by the setup wizard are stored in a file restricted to the owner.
+Environment variables can configure provider, model, API key, base URL, tool limits, temperature, system prompt, shell access, terminal output, and streaming (`HELIX_STREAM=0` disables streaming). Provider-specific key variables are listed above. API keys are masked in `config` and `doctor` output. On POSIX systems, keys saved by the setup wizard are stored in a file restricted to the owner.
 
 Check the current configuration and workspace with:
 
@@ -313,7 +351,7 @@ Run the offline test suite from the repository root:
 python3 -m unittest discover -s tests -v
 ```
 
-The tests cover provider request and response handling, workspace tools and path boundaries, agent tool loops, sessions, and configuration. They do not make network requests.
+The tests cover provider request and response handling, live SSE streaming over a local HTTP server, workspace tools and path boundaries, agent tool loops, sessions and session search, context compaction, sub-agents, the MCP client, the Telegram gateway loop, and configuration. They do not make external network requests.
 
 ## Safety and privacy
 
@@ -324,6 +362,7 @@ The tests cover provider request and response handling, workspace tools and path
 - Saved sessions are plain JSON and may contain prompts, model replies, tool output, and attached image data. Treat them as private conversation logs.
 - Images are sent to the configured provider as part of the request. Provider data handling depends on your account and that provider's terms.
 - `fetch_url` makes a plain HTTP(S) GET request to the URL you provide.
+- `web_search` sends your query to DuckDuckGo's HTML endpoint. MCP servers you configure run as local processes with the permissions of your user; only add servers you trust. The Telegram gateway sends your prompts to the provider you configured in Helix.
 
 ## Troubleshooting
 
