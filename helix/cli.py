@@ -40,6 +40,7 @@ from helix.memory import Memory
 from helix.prompt import build_system
 from helix.providers import PRESETS, Message, ProviderError, normalize_provider
 from helix.sessions import SessionError, SessionStore, message_to_dict
+from helix.job_tools import register_job_tools
 from helix.subagents import register_delegate_tool
 from helix.skill_library import SKILL_BUNDLES, SKILL_LIBRARY
 from helix.skills import (
@@ -246,6 +247,7 @@ def _build_agent(
         allow_shell=settings.allow_shell,
         max_steps=min(8, max(1, int(settings.max_steps or 8))),
     )
+    register_job_tools(registry, JobStore(helix_home()))
     if settings.mcp_servers:
         _mcp_manager, mcp_errors = register_mcp_tools(registry, settings.mcp_servers)
         if mcp_errors and not quiet:
@@ -1178,6 +1180,7 @@ def cmd_tools(args) -> int:
         settings.allow_shell = True
     workspace = Path.cwd().resolve()
     registry = ToolRegistry(workspace, allow_shell=settings.allow_shell)
+    register_job_tools(registry, JobStore(helix_home()))
     print(f"workspace: {workspace}")
     print(f"shell: {'enabled' if settings.allow_shell else 'disabled (use --allow-shell or config allow_shell true)'}")
     print()

@@ -189,7 +189,7 @@ In PowerShell, set the key with `$env:OPENROUTER_API_KEY = "your-key"` and run t
 | Images | Attach local JPEG, PNG, GIF, or WebP images to requests. |
 | Agent Skills | Browse and install curated skills, create local skills, and review drafts before activating them. |
 | Persistent memory | Keep agent notes and user preferences in local Markdown files. |
-| Scheduled jobs | Run recurring prompts with retries, timeouts, history, and concurrent workers. |
+| Scheduled jobs | Run recurring prompts with retries, timeouts, history, and concurrent workers; the agent itself can create and list jobs via `schedule_job` / `list_jobs`. |
 | JSON output | Use `ask --json` for machine-readable output and scripts. |
 
 ---
@@ -456,7 +456,7 @@ Run the offline test suite from the repository root:
 python3 -m unittest discover -s tests -v
 ```
 
-The 137 tests cover provider request and response handling, live SSE streaming over a local HTTP server, workspace tools and path boundaries, agent tool loops, sessions and session search, context compaction, sub-agents and parallel batches, named profiles, the MCP client, the Telegram gateway loop, the web UI (HTTP routes, SSE chat, sessions, `helix web`), and configuration. They do not make external network requests.
+The 142 tests cover provider request and response handling, live SSE streaming over a local HTTP server, workspace tools and path boundaries, agent tool loops, sessions and session search, context compaction, sub-agents and parallel batches, named profiles, the MCP client, the Telegram gateway loop, the web UI (HTTP routes, SSE chat, sessions, `helix web`), agent-facing job management tools, and configuration. They do not make external network requests.
 
 ---
 

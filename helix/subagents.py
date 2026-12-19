@@ -8,10 +8,13 @@ to the main agent, keeping the parent's context small.
 from __future__ import annotations
 
 import json
+import os
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 from helix.agent import Agent, AgentConfig
+from helix.memory import Memory
+from helix.skills import discover
 from helix.tools import Tool, ToolRegistry
 
 DELEGATE_SYSTEM = (
@@ -39,7 +42,16 @@ def run_subagent(
     if not task:
         return "[subagent error] task must not be empty"
     steps = max(1, min(int(max_steps or 8), MAX_SUBAGENT_STEPS))
-    registry = ToolRegistry(Path(workspace), allow_shell=allow_shell)
+    home = Path(os.path.expanduser(os.getenv("HELIX_HOME") or "~/.helix"))
+    profile = (os.getenv("HELIX_PROFILE") or "").strip()
+    if profile and profile != "default":
+        home = home / "profiles" / profile
+    workspace_path = Path(workspace)
+    memory = Memory(home)
+    skills = discover(workspace_path, home)
+    registry = ToolRegistry(
+        workspace_path, allow_shell=allow_shell, skills=skills, memory=memory
+    )
     config = AgentConfig(
         system=DELEGATE_SYSTEM,
         max_steps=steps,
