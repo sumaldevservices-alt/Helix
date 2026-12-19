@@ -110,6 +110,93 @@ class CapturingGemini(GeminiProvider):
         return self.response
 
 
+class TerminalUITest(unittest.TestCase):
+    def test_slash_command_completions_only_match_command_prefixes(self):
+        self.assertEqual(
+            cli.ui.command_completions("/pro", cli.CHAT_COMMANDS), ["/provider"]
+        )
+        self.assertEqual(cli.ui.command_completions("/unknown", cli.CHAT_COMMANDS), [])
+        self.assertEqual(cli.ui.command_completions("hello /pro", cli.CHAT_COMMANDS), [])
+
+    def test_prompt_input_uses_readline_completion_and_session_history(self):
+        class FakeReadline:
+            def __init__(self):
+                self.completer = lambda _text, _state: None
+                self.delimiters = " default "
+                self.auto_history = True
+                self.line_buffer = "/pro"
+                self.history = []
+
+            def get_completer(self):
+                return self.completer
+
+            def set_completer(self, completer):
+                self.completer = completer
+
+            def get_line_buffer(self):
+                return self.line_buffer
+
+            def get_completer_delims(self):
+                return self.delimiters
+
+            def set_completer_delims(self, delimiters):
+                self.delimiters = delimiters
+
+            def get_auto_history(self):
+                return self.auto_history
+
+            def set_auto_history(self, enabled):
+                self.auto_history = enabled
+
+            def parse_and_bind(self, _binding):
+                pass
+
+            def add_history(self, value):
+                self.history.append(value)
+
+        readline = FakeReadline()
+        original_completer = readline.completer
+
+        def enter_prompt(_prompt):
+            self.assertEqual(readline.completer("", 0), "/provider")
+            return "/provider"
+
+        with (
+            patch.dict("sys.modules", {"readline": readline}),
+            patch("builtins.input", side_effect=enter_prompt),
+        ):
+            answer = cli.ui.prompt_input("you › ", cli.CHAT_COMMANDS)
+
+        self.assertEqual(answer, "/provider")
+        self.assertEqual(readline.history, ["/provider"])
+        self.assertIs(readline.completer, original_completer)
+        self.assertEqual(readline.delimiters, " default ")
+        self.assertTrue(readline.auto_history)
+
+    def test_prompt_input_falls_back_without_readline(self):
+        with (
+            patch.dict("sys.modules", {"readline": None}),
+            patch("builtins.input", return_value="hello") as read_input,
+        ):
+            self.assertEqual(cli.ui.prompt_input("you › ", cli.CHAT_COMMANDS), "hello")
+        read_input.assert_called_once_with("you › ")
+
+    def test_assistant_and_tool_output_are_visibly_grouped(self):
+        output = io.StringIO()
+        theme = cli.ui.Theme(enabled=False)
+        with redirect_stdout(output):
+            cli.ui.print_assistant("Hello", animate=False, theme=theme)
+            cli.ui.print_tool_call("read_file", {"path": "a.txt"}, theme)
+            cli.ui.print_tool_result("file contents", False, theme, "read_file")
+
+        rendered = output.getvalue()
+        self.assertIn("╭─ ✧ HELIX", rendered)
+        self.assertIn("╰─", rendered)
+        self.assertIn("tool · read_file", rendered)
+        self.assertIn("✓ complete · read_file", rendered)
+        self.assertIn("file contents", rendered)
+
+
 class OpenAICompatTest(unittest.TestCase):
     def test_request_shape_and_tool_call_parsing(self):
         response = {
@@ -1238,6 +1325,104 @@ class JobsTest(unittest.TestCase):
         self.assertEqual(restored.list_jobs(), [])
         self.assertEqual(len(restored.history("daily-check")), 1)
 
+    def test_one_time_job_is_persisted_runs_due_once_and_disables(self):
+        run_at = "2099-05-06T07:08:09+00:00"
+        job = self.store.add_one_time_job(
+            "one-shot", "Run a single check", run_at, self.workspace
+        )
+        restored = JobStore(self.home)
+        saved = restored.get_job("one-shot")
+        self.assertTrue(saved["one_time"])
+        self.assertEqual(saved["one_time_at"], run_at)
+        self.assertEqual(saved["next_run_at"], job["next_run_at"])
+        self.assertTrue(saved["enabled"])
+
+        with self.assertRaisesRegex(JobError, "timezone"):
+            self.store.add_one_time_job(
+                "no-timezone", "Run once", "2099-05-06T07:08:09", self.workspace
+            )
+
+        with patch("helix.jobs.time.time", return_value=job["next_run_at"] - 1):
+            self.assertIsNone(self.store._claim_run("one-shot", force=False))
+        with patch("helix.jobs.time.time", return_value=job["next_run_at"] + 1):
+            claim = self.store._claim_run("one-shot", force=False)
+        self.assertIsNotNone(claim)
+        self.assertEqual(claim["job"]["next_run_at"], job["next_run_at"])
+        self.store.finish_run("one-shot", claim["run_id"], "failed", "first attempt failed")
+
+        completed = restored.get_job("one-shot")
+        self.assertFalse(completed["enabled"])
+        self.assertEqual(completed["last_status"], "failed")
+        self.assertIsNone(completed["next_retry_at"])
+        with patch("helix.jobs.time.time", return_value=job["next_run_at"] + 3600):
+            self.assertIsNone(restored._claim_run("one-shot", force=False))
+        with self.assertRaisesRegex(JobError, "already run"):
+            restored._claim_run("one-shot", force=True)
+        with self.assertRaisesRegex(JobError, "already run"):
+            restored.set_enabled("one-shot", True)
+
+        interrupted = self.store.add_one_time_job(
+            "interrupted-once", "Run once", run_at, self.workspace
+        )
+        self.assertIsNotNone(self.store._claim_run("interrupted-once", force=True))
+        with patch("helix.jobs.time.time", return_value=interrupted["next_run_at"] + 3600):
+            self.store.recover_stale_runs()
+        recovered = self.store.get_job("interrupted-once")
+        self.assertFalse(recovered["enabled"])
+        self.assertEqual(recovered["last_status"], "interrupted")
+        self.assertIsNone(recovered["active_run_id"])
+
+    def test_edit_job_preserves_omitted_values_and_recalculates_interval(self):
+        alternate_workspace = Path(self._tmp.name) / "alternate"
+        alternate_workspace.mkdir()
+        created = self.store.add_job(
+            "editable", "Original prompt", 3600, self.workspace,
+            max_retries=2, retry_backoff_seconds=120, timeout_seconds=300,
+        )
+        self.store.set_enabled("editable", False)
+
+        with patch("helix.jobs.time.time", return_value=100000):
+            edited = self.store.edit_job(
+                "editable", prompt="  Updated prompt  ", every_seconds=7200,
+                workspace=alternate_workspace, max_retries=3,
+                retry_backoff_seconds=300, timeout_seconds=600,
+            )
+
+        self.assertEqual(edited["prompt"], "Updated prompt")
+        self.assertEqual(edited["every_seconds"], 7200)
+        self.assertEqual(edited["workspace"], str(alternate_workspace.resolve()))
+        self.assertEqual(edited["max_retries"], 3)
+        self.assertEqual(edited["retry_backoff_seconds"], 300)
+        self.assertEqual(edited["timeout_seconds"], 600)
+        self.assertEqual(edited["next_run_at"], 107200)
+        self.assertFalse(edited["enabled"])
+
+        with patch("helix.jobs.time.time", return_value=200000):
+            prompt_only = self.store.edit_job("editable", prompt="Prompt only")
+        self.assertEqual(prompt_only["prompt"], "Prompt only")
+        self.assertEqual(prompt_only["every_seconds"], 7200)
+        self.assertEqual(prompt_only["workspace"], str(alternate_workspace.resolve()))
+        self.assertEqual(prompt_only["max_retries"], 3)
+        self.assertEqual(prompt_only["retry_backoff_seconds"], 300)
+        self.assertEqual(prompt_only["timeout_seconds"], 600)
+        self.assertEqual(prompt_only["next_run_at"], 107200)
+        self.assertEqual(prompt_only["created_at"], created["created_at"])
+        self.assertFalse(prompt_only["enabled"])
+
+    def test_edit_job_rejects_active_runs_and_invalid_values(self):
+        self.store.add_job("busy", "Prompt", 3600, self.workspace)
+        self.store._claim_run("busy", force=True)
+        with self.assertRaisesRegex(JobError, "while it is running"):
+            self.store.edit_job("busy", prompt="Changed")
+
+        self.store.finish_run(
+            "busy", self.store.get_job("busy")["active_run_id"], "succeeded", "done"
+        )
+        original = self.store.get_job("busy")
+        with self.assertRaisesRegex(JobError, "retry count"):
+            self.store.edit_job("busy", max_retries=11)
+        self.assertEqual(self.store.get_job("busy"), original)
+
     def test_job_timeout_is_persisted_and_validated(self):
         created = self.store.add_job(
             "bounded", "Check the workspace", 3600, self.workspace,
@@ -1736,6 +1921,136 @@ class JobsTest(unittest.TestCase):
             self.assertTrue(JobStore(self.home).get_job("weekly")["enabled"])
             self.assertEqual(cli.main(["jobs", "remove", "weekly"]), 0)
         self.assertEqual(JobStore(self.home).list_jobs(), [])
+
+    def test_cli_edits_jobs_and_reports_resulting_settings(self):
+        alternate_workspace = Path(self._tmp.name) / "alternate-workspace"
+        alternate_workspace.mkdir()
+        self.store.add_job(
+            "editable", "Original prompt", 3600, self.workspace,
+            max_retries=1, retry_backoff_seconds=120, timeout_seconds=300,
+        )
+        output = io.StringIO()
+        errors = io.StringIO()
+        with (
+            patch("helix.cli.helix_home", return_value=self.home),
+            patch("helix.jobs.time.time", return_value=100000),
+            redirect_stdout(output),
+            redirect_stderr(errors),
+        ):
+            result = cli.main([
+                "jobs", "edit", "editable", "--prompt", "Updated prompt",
+                "--every", "2h", "--workspace", str(alternate_workspace),
+                "--retries", "3", "--retry-backoff", "5m", "--timeout", "30m",
+                "--paused",
+            ])
+        self.assertEqual(result, 0, errors.getvalue())
+
+        job = JobStore(self.home).get_job("editable")
+        self.assertEqual(job["prompt"], "Updated prompt")
+        self.assertEqual(job["every_seconds"], 7200)
+        self.assertEqual(job["workspace"], str(alternate_workspace.resolve()))
+        self.assertEqual(job["max_retries"], 3)
+        self.assertEqual(job["retry_backoff_seconds"], 300)
+        self.assertEqual(job["timeout_seconds"], 1800)
+        self.assertEqual(job["next_run_at"], 107200)
+        self.assertFalse(job["enabled"])
+        rendered = output.getvalue()
+        for expected in (
+            "Updated job editable:", "prompt: Updated prompt", "interval: 2h",
+            str(alternate_workspace.resolve()), "retries: 3; backoff: 5m",
+            "timeout: 30m", "state: paused", "next run:",
+        ):
+            self.assertIn(expected, rendered)
+
+        output = io.StringIO()
+        with (
+            patch("helix.cli.helix_home", return_value=self.home),
+            redirect_stdout(output),
+        ):
+            self.assertEqual(
+                cli.main(["jobs", "edit", "editable", "--prompt", "Prompt only"]), 0
+            )
+        unchanged = JobStore(self.home).get_job("editable")
+        self.assertEqual(unchanged["prompt"], "Prompt only")
+        self.assertEqual(unchanged["every_seconds"], 7200)
+        self.assertEqual(unchanged["max_retries"], 3)
+        self.assertEqual(unchanged["retry_backoff_seconds"], 300)
+        self.assertEqual(unchanged["timeout_seconds"], 1800)
+        self.assertFalse(unchanged["enabled"])
+
+        errors = io.StringIO()
+        with (
+            patch("helix.cli.helix_home", return_value=self.home),
+            redirect_stderr(errors),
+        ):
+            self.assertEqual(cli.main(["jobs", "edit", "editable"]), 2)
+        self.assertIn("usage: helix jobs edit", errors.getvalue())
+
+    def test_cli_adds_and_reports_one_time_job_due_and_completion(self):
+        run_at = "2099-05-06T07:08:09+00:00"
+        output = io.StringIO()
+        errors = io.StringIO()
+        with (
+            patch("helix.cli.helix_home", return_value=self.home),
+            redirect_stdout(output),
+            redirect_stderr(errors),
+        ):
+            result = cli.main([
+                "jobs", "add-once", "one-shot", "--at", run_at,
+                "--prompt", "Run a single check", "--workspace", str(self.workspace),
+            ])
+        self.assertEqual(result, 0, errors.getvalue())
+        self.assertIn("Scheduled one-time job one-shot", output.getvalue())
+        self.assertIn("2099-05-06T07:08:09+00:00", output.getvalue())
+        job = JobStore(self.home).get_job("one-shot")
+        self.assertTrue(job["one_time"])
+        self.assertEqual(job["workspace"], str(self.workspace.resolve()))
+
+        output = io.StringIO()
+        with (
+            patch("helix.cli.helix_home", return_value=self.home),
+            redirect_stdout(output),
+        ):
+            self.assertEqual(cli.main(["jobs", "list"]), 0)
+        self.assertIn("one-shot", output.getvalue())
+        self.assertIn("once", output.getvalue())
+        self.assertIn("one-time due at", output.getvalue())
+        self.assertIn("never", output.getvalue())
+
+        with patch("helix.jobs.time.time", return_value=job["next_run_at"] + 1):
+            claim = JobStore(self.home)._claim_run("one-shot", force=False)
+        self.assertIsNotNone(claim)
+        JobStore(self.home).finish_run("one-shot", claim["run_id"], "succeeded", "finished")
+
+        output = io.StringIO()
+        with (
+            patch("helix.cli.helix_home", return_value=self.home),
+            redirect_stdout(output),
+        ):
+            self.assertEqual(cli.main(["jobs", "list"]), 0)
+        self.assertIn("done", output.getvalue())
+        self.assertIn("completed succeeded; due at", output.getvalue())
+        self.assertIn("succeeded", output.getvalue())
+
+        output = io.StringIO()
+        with (
+            patch("helix.cli.helix_home", return_value=self.home),
+            redirect_stdout(output),
+        ):
+            self.assertEqual(cli.main(["jobs", "history", "one-shot"]), 0)
+        self.assertIn("succeeded", output.getvalue())
+
+        errors = io.StringIO()
+        with (
+            patch("helix.cli.helix_home", return_value=self.home),
+            redirect_stderr(errors),
+        ):
+            result = cli.main([
+                "jobs", "add-once", "invalid-date", "--at", "2099-05-06T07:08:09",
+                "--prompt", "Run once",
+            ])
+        self.assertEqual(result, 2)
+        self.assertIn("timezone", errors.getvalue())
 
     def test_cli_exports_and_imports_schedules_without_overwriting(self):
         self.store.add_job(

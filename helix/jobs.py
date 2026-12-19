@@ -605,6 +605,8 @@ class JobStore:
     def set_enabled(self, name: str, enabled: bool) -> Dict[str, Any]:
         with self._locked():
             job = self._read_job_unlocked(name)
+            if enabled and job.get("one_time") and job.get("last_run_at") is not None:
+                raise JobError(f"one-time job {name!r} has already run")
             job["enabled"] = bool(enabled)
             job["updated_at"] = _now_iso()
             self._write_job_unlocked(job)
@@ -636,6 +638,10 @@ class JobStore:
             job = self._read_job_unlocked(name)
             if job.get("active_run_id"):
                 raise JobError(f"job {name!r} is already running")
+            if job.get("one_time") and job.get("last_run_at") is not None:
+                if force:
+                    raise JobError(f"one-time job {name!r} has already run")
+                return None
             now = time.time()
             if not force and not job.get("enabled"):
                 return None
@@ -658,7 +664,8 @@ class JobStore:
             else:
                 attempt = 1
                 retry_of = None
-                job["next_run_at"] = now + int(job["every_seconds"])
+                if not job.get("one_time"):
+                    job["next_run_at"] = now + int(job["every_seconds"])
 
             run = {
                 "job": name,
@@ -723,7 +730,12 @@ class JobStore:
                 job["active_started_at"] = None
                 job["active_attempt"] = None
                 job["last_status"] = status
-                if status == "failed" and attempt <= max_retries:
+                if job.get("one_time"):
+                    job["enabled"] = False
+                    job["next_retry_at"] = None
+                    job["retry_attempt"] = None
+                    job["retry_of_run_id"] = None
+                elif status == "failed" and attempt <= max_retries:
                     job["next_retry_at"] = time.time() + backoff_seconds
                     job["retry_attempt"] = attempt + 1
                     job["retry_of_run_id"] = run_id
@@ -805,6 +817,8 @@ class JobStore:
                     job["active_started_at"] = None
                     job["active_attempt"] = None
                     job["last_status"] = "interrupted"
+                    if job.get("one_time"):
+                        job["enabled"] = False
                     job["next_retry_at"] = None
                     job["retry_attempt"] = None
                     job["retry_of_run_id"] = None
@@ -844,7 +858,12 @@ class JobStore:
                 job["active_started_at"] = None
                 job["active_attempt"] = None
                 job["last_status"] = run.get("status")
-                if run.get("status") == "failed" and attempt <= max_retries:
+                if job.get("one_time"):
+                    job["enabled"] = False
+                    job["next_retry_at"] = None
+                    job["retry_attempt"] = None
+                    job["retry_of_run_id"] = None
+                elif run.get("status") == "failed" and attempt <= max_retries:
                     job["next_retry_at"] = now + backoff_seconds
                     job["retry_attempt"] = attempt + 1
                     job["retry_of_run_id"] = str(run_id)

@@ -62,8 +62,11 @@ HELP_LINES = [
     "/sessions          list saved sessions",
     "/clear             clear the conversation",
     "/help              show this help",
-    "/exit              quit",
+    "/exit, /quit       quit",
 ]
+CHAT_COMMANDS = tuple(dict.fromkeys(
+    [line.split()[0].rstrip(",") for line in HELP_LINES] + ["/quit"]
+))
 
 
 def _strip_last_turn(messages: List[Message]):
@@ -245,7 +248,7 @@ def _build_agent(
             call.name, call.arguments, theme
         )
         agent.on_tool_result = lambda call, content, is_error: ui.print_tool_result(
-            content, is_error, theme
+            content, is_error, theme, call.name
         )
         agent.thinking = lambda label: ui.Spinner(label, theme)
     return agent, resolved
@@ -404,7 +407,10 @@ def cmd_chat(args) -> int:
             f"{resolved.provider} · {resolved.model} · workspace {workspace} · "
             f"shell {'on' if settings.allow_shell else 'off'} · session {session or '(none)'}"
         )
-        print(theme.paint(ui.MUTED, "  /help for commands and status commands"))
+        print(theme.paint(
+            ui.MUTED,
+            "  /help for commands · Tab completes slash commands · ↑/↓ recalls prompts",
+        ))
 
     status()
     if pending_images:
@@ -414,7 +420,9 @@ def cmd_chat(args) -> int:
 
     while True:
         try:
-            line = input(theme.paint(ui.VIOLET, "you › "))
+            line = ui.prompt_input(
+                theme.paint(ui.VIOLET, "you › "), CHAT_COMMANDS
+            )
         except (EOFError, KeyboardInterrupt):
             print()
             break
@@ -427,6 +435,10 @@ def cmd_chat(args) -> int:
             print(theme.paint(ui.CYAN, "commands"))
             for row in HELP_LINES:
                 print("  " + row)
+            print(theme.paint(
+                ui.MUTED,
+                "  On readline terminals, Tab completes slash commands and ↑/↓ recalls prompts.",
+            ))
             continue
         if line == "/clear":
             messages = []
@@ -1090,7 +1102,11 @@ def cmd_jobs(args) -> int:
             ui.error(str(exc))
             return 1
         if not jobs:
-            print("No scheduled jobs. Create one with `helix jobs add NAME --every 1h --prompt TEXT`.")
+            print(
+                "No scheduled jobs. Create a recurring job with `helix jobs add NAME "
+                "--every 1h --prompt TEXT` or a one-time job with `helix jobs add-once NAME "
+                "--at TIMESTAMP --prompt TEXT`."
+            )
             return 0
         print(
             f"{'NAME':<20} {'INTERVAL':<10} {'RETRIES/BACKOFF':<16} "
@@ -1098,9 +1114,25 @@ def cmd_jobs(args) -> int:
         )
         print("-" * 112)
         for job in jobs:
+            one_time = bool(job.get("one_time"))
             if job.get("active_run_id"):
                 state = "running"
                 action = f"running attempt {job.get('active_attempt') or 1}"
+                if one_time:
+                    due = datetime.fromtimestamp(float(job["next_run_at"])).astimezone().strftime(
+                        "%Y-%m-%d %H:%M:%S %Z"
+                    )
+                    action += f"; due at {due}"
+            elif one_time:
+                due = datetime.fromtimestamp(float(job["next_run_at"])).astimezone().strftime(
+                    "%Y-%m-%d %H:%M:%S %Z"
+                )
+                if job.get("last_run_at") is not None:
+                    state = "done"
+                    action = f"completed {job.get('last_status') or 'unknown'}; due at {due}"
+                else:
+                    state = "enabled" if job.get("enabled") else "paused"
+                    action = f"one-time due at {due}"
             else:
                 state = "enabled" if job.get("enabled") else "paused"
                 retry_at = job.get("next_retry_at")
@@ -1120,8 +1152,9 @@ def cmd_jobs(args) -> int:
             timeout = (
                 format_interval(int(timeout_seconds)) if timeout_seconds is not None else "none"
             )
+            interval = "once" if one_time else format_interval(int(job["every_seconds"]))
             print(
-                f"{job['name']:<20} {format_interval(int(job['every_seconds'])):<10} "
+                f"{job['name']:<20} {interval:<10} "
                 f"{retries} / {backoff:<12} {timeout:<10} {state:<10} {action}  "
                 f"{job.get('last_status') or 'never'}"
             )
@@ -1140,8 +1173,10 @@ def cmd_jobs(args) -> int:
                 args.prompt,
                 parse_interval(args.every),
                 Path(args.workspace or os.getcwd()),
-                args.retries,
-                parse_interval(args.retry_backoff),
+                args.retries if args.retries is not None else 0,
+                parse_interval(
+                    args.retry_backoff if args.retry_backoff is not None else "1m"
+                ),
                 timeout_seconds=(
                     parse_interval(args.timeout) if args.timeout is not None else None
                 ),
@@ -1161,6 +1196,96 @@ def cmd_jobs(args) -> int:
         if job.get("timeout_seconds") is not None:
             print(f"Maximum run duration: {format_interval(job['timeout_seconds'])}.")
         print("Keep it running with `helix scheduler`.")
+        return 0
+
+    if action == "add-once":
+        if not args.name or not args.at or not args.prompt:
+            ui.error(
+                "usage: helix jobs add-once NAME --at TIMESTAMP --prompt TEXT "
+                "[--workspace PATH]"
+            )
+            return 2
+        try:
+            job = store.add_one_time_job(
+                args.name,
+                args.prompt,
+                args.at,
+                Path(args.workspace or os.getcwd()),
+            )
+        except (OSError, JobError) as exc:
+            ui.error(str(exc))
+            return 2
+        due = datetime.fromtimestamp(float(job["next_run_at"])).astimezone().strftime(
+            "%Y-%m-%d %H:%M:%S %Z"
+        )
+        print(
+            f"Scheduled one-time job {job['name']} for {job['one_time_at']} "
+            f"({due} local time)."
+        )
+        print("It will run once when due; keep it running with `helix scheduler`.")
+        return 0
+
+    if action == "edit":
+        changes = (
+            args.prompt is not None
+            or args.every is not None
+            or args.workspace is not None
+            or args.retries is not None
+            or args.retry_backoff is not None
+            or args.timeout is not None
+            or args.paused
+        )
+        if not changes:
+            ui.error(
+                "usage: helix jobs edit NAME [--prompt TEXT] [--every 15m] "
+                "[--workspace PATH] [--retries N] [--retry-backoff 1m] "
+                "[--timeout 1h] [--paused]"
+            )
+            return 2
+        try:
+            job = store.edit_job(
+                args.name,
+                prompt=args.prompt,
+                every_seconds=(
+                    parse_interval(args.every) if args.every is not None else None
+                ),
+                workspace=Path(args.workspace) if args.workspace is not None else None,
+                max_retries=args.retries,
+                retry_backoff_seconds=(
+                    parse_interval(args.retry_backoff)
+                    if args.retry_backoff is not None else None
+                ),
+                timeout_seconds=(
+                    parse_interval(args.timeout) if args.timeout is not None else None
+                ),
+                paused=args.paused,
+            )
+        except (OSError, JobError) as exc:
+            ui.error(str(exc))
+            return 1
+
+        interval = (
+            format_interval(int(job["every_seconds"]))
+            if job.get("every_seconds") is not None else "one-time"
+        )
+        timeout = (
+            format_interval(int(job["timeout_seconds"]))
+            if job.get("timeout_seconds") is not None else "none"
+        )
+        next_run = datetime.fromtimestamp(float(job["next_run_at"])).astimezone().strftime(
+            "%Y-%m-%d %H:%M:%S %Z"
+        )
+        print(f"Updated job {job['name']}:")
+        print(f"  prompt: {job['prompt']}")
+        print(f"  interval: {interval}")
+        print(f"  workspace: {job['workspace']}")
+        print(
+            f"  retries: {job.get('max_retries', 0)}; backoff: "
+            f"{format_interval(int(job.get('retry_backoff_seconds', 60)))}"
+        )
+        print(f"  timeout: {timeout}")
+        print(f"  state: {'enabled' if job.get('enabled') else 'paused'}")
+        print(f"  next run: {next_run}")
         return 0
 
     if action == "export":
@@ -1416,31 +1541,39 @@ def main(argv=None) -> int:
     sessions.add_argument("name", nargs="?", default=None)
     sessions.set_defaults(func=cmd_sessions)
 
-    jobs = sub.add_parser("jobs", help="Create and manage recurring agent jobs")
+    jobs = sub.add_parser("jobs", help="Create and manage scheduled agent jobs")
     jobs.add_argument(
         "jobs_command",
         nargs="?",
         choices=[
-            "list", "add", "pause", "resume", "run", "cancel", "remove", "history",
+            "list", "add", "add-once", "edit", "pause", "resume", "run", "cancel", "remove", "history",
             "export", "import",
         ],
         default="list",
     )
     jobs.add_argument("name", nargs="?", default=None)
     jobs.add_argument("--every", default=None, help="Repeat interval (for example 15m or 2h)")
+    jobs.add_argument(
+        "--at", default=None,
+        help="One-time run time as an ISO-8601 timestamp with a timezone",
+    )
     jobs.add_argument("--prompt", default=None, help="Prompt to send to the configured agent")
     jobs.add_argument("--workspace", default=None, help="Job workspace (default: cwd)")
     jobs.add_argument(
-        "--retries", type=int, default=0,
+        "--retries", type=int, default=None,
         help="Maximum retries after a failed run (0-10; default: 0)",
     )
     jobs.add_argument(
-        "--retry-backoff", default="1m",
+        "--retry-backoff", default=None,
         help="Delay before retrying (1s-30d; default: 1m)",
     )
     jobs.add_argument(
         "--timeout", default=None,
         help="Maximum run duration (1s-30d; no limit by default)",
+    )
+    jobs.add_argument(
+        "--paused", action="store_true",
+        help="Pause the job after editing it",
     )
     jobs.set_defaults(func=cmd_jobs)
 
