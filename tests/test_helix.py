@@ -198,7 +198,7 @@ class TerminalUITest(unittest.TestCase):
             )
 
         rendered = output.getvalue()
-        self.assertIn("☤ Helix", rendered)
+        self.assertIn("✦ Helix", rendered)
         self.assertIn("─" * 40, rendered)
         self.assertIn("Hello world", rendered)
         self.assertIn("📖 Read a.txt", rendered)
@@ -2221,8 +2221,8 @@ class HermesStyleUITest(unittest.TestCase):
                 "1.0.0", cli.ui.Theme(enabled=False),
             )
         rendered = output.getvalue()
-        self.assertIn("Helix Agent v1.0.0", rendered)
-        self.assertIn("☤", rendered)
+        self.assertIn("Helix Agent v1.0.0 · stable", rendered)
+        self.assertIn("✦", rendered)
         self.assertIn("read_file", rendered)
         self.assertIn("code-review", rendered)
         box_rows = [
@@ -2238,6 +2238,7 @@ class HermesStyleUITest(unittest.TestCase):
             errors = io.StringIO()
             with (
                 patch("helix.cli.helix_home", return_value=Path(folder)),
+                patch("helix.update_check.repo_root", return_value=Path(folder)),
                 redirect_stdout(output),
                 redirect_stderr(errors),
             ):

@@ -16,7 +16,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import List, Optional
 
-from helix import __version__, ui, webui
+from helix import __version__, __release__, ui, update_check, webui
 from helix.agent import Agent, AgentConfig, compact_history
 from helix.config import (
     CONFIG_KEYS,
@@ -442,6 +442,7 @@ def cmd_chat(args) -> int:
     workspace = _workspace(args.workspace)
     if workspace is None:
         return 2
+    update_check.prefetch()
     try:
         pending_images = load_images(args.image)
     except ValueError as exc:
@@ -484,6 +485,9 @@ def cmd_chat(args) -> int:
         [skill.name for skill in installed_skills],
         __version__,
         theme,
+        commit=update_check.local_commit(),
+        release=__release__,
+        update=update_check.get_result(0.6),
     )
     if pending_images:
         ui.info(f"{len(pending_images)} image(s) queued for your next prompt")
@@ -1453,6 +1457,7 @@ def cmd_web(args) -> int:
     workspace = _workspace(getattr(args, "workspace", None))
     if workspace is None:
         return 2
+    update_check.prefetch()
     store = SessionStore(sessions_dir())
     host = getattr(args, "host", None) or webui.DEFAULT_HOST
     port = getattr(args, "port", None)
@@ -1477,7 +1482,7 @@ def cmd_web(args) -> int:
 
     def on_ready(url: str) -> None:
         print()
-        print(theme.paint(ui.AMBER, f"  ☤ Helix web UI  {theme.paint(ui.GOLD, url, bold=True)}"))
+        print(theme.paint(ui.AMBER, f"  {ui.BRAND_GLYPH} Helix web UI  {theme.paint(ui.GOLD, url, bold=True)}"))
         print(theme.paint(ui.MUTED, f"  workspace: {workspace}"))
         print(theme.paint(ui.MUTED, "  press Ctrl+C to stop the server"))
         if settings.allow_shell and not getattr(args, "yes", False):
@@ -1867,16 +1872,24 @@ def cmd_doctor(args) -> int:
 
 
 def cmd_update(args) -> int:
-    """Update the checkout managed by install.sh (``~/.helix/app``)."""
+    """Update the installer checkout (``~/.helix/app``) or the current git checkout."""
     app_dir = helix_home() / "app"
     branch = getattr(args, "branch", None) or os.getenv("HELIX_BRANCH") or "main"
-    if not app_dir.is_dir():
-        ui.error(
-            f"no installer-managed Helix checkout found at {app_dir}; "
-            "update your own git checkout with `git pull`"
-        )
-        return 1
-    if not (app_dir / ".git").is_dir() or shutil.which("git") is None:
+    managed = app_dir.is_dir()
+    if managed:
+        target = app_dir
+    else:
+        root = update_check.repo_root()
+        if (root / ".git").is_dir() and shutil.which("git") is not None:
+            target = root
+        else:
+            ui.error(
+                f"no installer-managed Helix checkout found at {app_dir} "
+                "and this is not a git checkout; reinstall with the one-line installer: "
+                "curl -fsSL https://raw.githubusercontent.com/sumaldevservices-alt/Helix/main/install.sh | bash"
+            )
+            return 1
+    if not (target / ".git").is_dir() or shutil.which("git") is None:
         ui.error(
             "this installation was downloaded as an archive; re-run the installer to update: "
             "curl -fsSL https://raw.githubusercontent.com/sumaldevservices-alt/Helix/main/install.sh | bash"
@@ -1885,7 +1898,7 @@ def cmd_update(args) -> int:
 
     def run(*arguments):
         return subprocess.run(
-            ["git", "-C", str(app_dir), *arguments],
+            ["git", "-C", str(target), *arguments],
             capture_output=True, text=True,
         )
 
@@ -1893,11 +1906,47 @@ def cmd_update(args) -> int:
     if fetch.returncode != 0:
         ui.error(f"could not fetch {branch}: {(fetch.stderr or fetch.stdout).strip()[:300]}")
         return 1
-    checkout = run("checkout", "--quiet", "-B", branch, "FETCH_HEAD")
+
+    def short_head() -> str:
+        completed = run("rev-parse", "--short=7", "HEAD")
+        return completed.stdout.strip() if completed.returncode == 0 else ""
+
+    before = short_head()
+    count = run("rev-list", "--count", "HEAD..FETCH_HEAD")
+    try:
+        behind = int(count.stdout.strip() or "0") if count.returncode == 0 else 0
+    except ValueError:
+        behind = 0
+
+    if managed:
+        checkout = run("checkout", "--quiet", "-B", branch, "FETCH_HEAD")
+        action = "checked out"
+    else:
+        if behind == 0:
+            update_check.clear_cache()
+            ui.info(f"Helix is already up to date ({before or 'local'} · {branch}).")
+            return 0
+        checkout = run("merge", "--ff-only", "FETCH_HEAD")
+        action = "fast-forwarded"
     if checkout.returncode != 0:
-        ui.error(f"could not check out {branch}: {(checkout.stderr or checkout.stdout).strip()[:300]}")
+        detail = (checkout.stderr or checkout.stdout).strip()[:300]
+        ui.error(
+            f"could not update {target} to {branch}: {detail}. "
+            "Commit or stash local changes and run `git pull` manually."
+        )
         return 1
-    ui.info(f"Helix updated to the latest {branch}. Start a new session to use it.")
+
+    update_check.clear_cache()
+    after = short_head()
+    if managed:
+        ui.info(f"Helix updated to the latest {branch}. Start a new session to use it.")
+    else:
+        commits = f" {behind} new commit{'s' if behind != 1 else ''}" if behind else ""
+        changed = f" ({before} → {after}{commits})" if after and before != after else ""
+        ui.info(
+            f"Helix {action} to the latest {branch}{changed}. "
+            "If you installed into a virtualenv, re-run `pip install .` and start a new session."
+        )
     return 0
 
 

@@ -29,6 +29,51 @@ DEFAULT_PORT = 8765
 MAX_BODY_BYTES = 2 * 1024 * 1024
 SESSION_PREFIX = "web_"
 
+#: Inline Helix double-helix mark (no external asset, works offline).
+_LOGO_MARK_SVG = (
+    '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" aria-hidden="true">'
+    '<defs><linearGradient id="hx-gold" x1="0" y1="0" x2="0" y2="1">'
+    '<stop offset="0" stop-color="#FFE066"/><stop offset=".5" stop-color="#FFD700"/>'
+    '<stop offset="1" stop-color="#CD7F32"/></linearGradient>'
+    '<linearGradient id="hx-amber" x1="0" y1="0" x2="1" y2="1">'
+    '<stop offset="0" stop-color="#FFBF00"/><stop offset="1" stop-color="#B8732A"/>'
+    "</linearGradient></defs>"
+    '<g fill="none" stroke="url(#hx-gold)" stroke-width="26" stroke-linecap="round" stroke-linejoin="round">'
+    '<polyline points="256,112 284,124 308,136 324,148 330,160 324,172 308,184 284,196 256,208 228,220 '
+    '204,232 188,244 182,256 188,268 204,280 228,292 256,304 284,316 308,328 324,340 330,352 324,364 '
+    '308,376 284,388 256,400"/>'
+    '<polyline points="256,112 228,124 204,136 188,148 182,160 188,172 204,184 228,196 256,208 284,220 '
+    '308,232 324,244 330,256 324,268 308,280 284,292 256,304 228,316 204,328 188,340 182,352 188,364 '
+    '204,376 228,388 256,400"/></g>'
+    '<g stroke="url(#hx-amber)" stroke-width="14" stroke-linecap="round">'
+    '<line x1="189" y1="147" x2="323" y2="147"/><line x1="233" y1="198" x2="279" y2="198"/>'
+    '<line x1="182" y1="256" x2="330" y2="256"/><line x1="233" y1="314" x2="279" y2="314"/>'
+    '<line x1="189" y1="365" x2="323" y2="365"/></g>'
+    '<g fill="#FFF3B0"><circle cx="256" cy="112" r="10"/><circle cx="256" cy="400" r="10"/></g>'
+    "</svg>"
+)
+_LOGO_MARK_DATA = "data:image/svg+xml," + urllib.parse.quote(_LOGO_MARK_SVG, safe="")
+
+
+def _update_payload() -> Optional[Dict[str, Any]]:
+    """Update status for the browser UI, or None when the check has not finished."""
+    try:
+        from helix import update_check
+
+        info = update_check.current_result()
+        if not info:
+            return None
+        return {
+            "available": bool(info.get("available")),
+            "behind": info.get("behind"),
+            "current": info.get("current") or "",
+            "latest": info.get("latest") or "",
+            "latest_version": info.get("latest_version") or "",
+            "notice": update_check.notice_text(info),
+        }
+    except Exception:
+        return None
+
 
 class WebError(Exception):
     """Raised for invalid web UI requests."""
@@ -101,6 +146,7 @@ class WebApp:
                 "skills": [],
                 "stream": bool(getattr(self.settings, "stream", True)),
                 "allow_shell": bool(getattr(self.settings, "allow_shell", False)),
+                "update": _update_payload(),
             }
             with self._state_lock:
                 self._state_cache = payload
@@ -129,6 +175,7 @@ class WebApp:
             "skills": skills,
             "stream": bool(getattr(self.settings, "stream", True)),
             "allow_shell": bool(getattr(self.settings, "allow_shell", False)),
+            "update": _update_payload(),
         }
         with self._state_lock:
             self._state_cache = payload
@@ -344,7 +391,11 @@ def make_handler(app: WebApp):
         def do_GET(self) -> None:  # noqa: N802 - http.server API
             path = self._path()
             if path in ("/", "/index.html"):
-                body = WEB_HTML.replace("{{VERSION}}", __version__).encode("utf-8")
+                body = (
+                    WEB_HTML.replace("{{VERSION}}", __version__)
+                    .replace("{{LOGO_MARK}}", _LOGO_MARK_SVG)
+                    .replace("{{LOGO_MARK_DATA}}", _LOGO_MARK_DATA)
+                ).encode("utf-8")
                 self._send(200, body, "text/html; charset=utf-8")
                 return
             if path == "/favicon.ico":
@@ -468,6 +519,7 @@ WEB_HTML = r"""<!doctype html>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Helix — web UI</title>
+<link rel="icon" href="{{LOGO_MARK_DATA}}">
 <style>
 :root {
   --bg: #0c0a07;
@@ -522,9 +574,10 @@ button, textarea { font: inherit; color: inherit; }
 .brand-mark {
   width: 36px; height: 36px; border-radius: 10px; display: grid; place-items: center;
   background: linear-gradient(145deg, rgba(255, 215, 0, .22), rgba(205, 127, 50, .10));
-  border: 1px solid var(--line-strong); color: var(--gold); font-size: 20px; font-weight: 700;
+  border: 1px solid var(--line-strong);
   box-shadow: 0 0 22px rgba(255, 191, 0, .12) inset;
 }
+.brand-mark svg { width: 30px; height: 30px; display: block; }
 .brand-text b {
   display: block; letter-spacing: .14em; font-size: 13px; font-weight: 800;
   background: linear-gradient(90deg, var(--gold), var(--amber), var(--bronze));
@@ -562,6 +615,7 @@ button, textarea { font: inherit; color: inherit; }
 .side-foot { border-top: 1px solid var(--line); padding: 12px 16px; font-size: 12px; color: var(--muted); }
 .side-foot .row { display: flex; justify-content: space-between; gap: 10px; padding: 2px 0; }
 .side-foot .row span:last-child { color: var(--text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 150px; }
+.side-foot .row span.warn { color: var(--amber); font-weight: 650; }
 .dot { display: inline-block; width: 7px; height: 7px; border-radius: 50%; background: var(--green); margin-right: 6px; box-shadow: 0 0 8px rgba(61, 214, 140, .7); }
 
 /* Main */
@@ -582,6 +636,9 @@ button, textarea { font: inherit; color: inherit; }
   background: rgba(248, 113, 113, .08); color: #ffd9d9; font-size: 13px; display: none;
 }
 .banner.show { display: block; }
+.banner.info {
+  border-color: var(--line-strong); background: rgba(255, 191, 0, .08); color: #ffe9a8;
+}
 .scroll { flex: 1; overflow-y: auto; scroll-behavior: smooth; }
 .transcript { max-width: 860px; margin: 0 auto; padding: 26px 22px 34px; }
 
@@ -589,10 +646,11 @@ button, textarea { font: inherit; color: inherit; }
 .empty { max-width: 720px; margin: 6vh auto 0; text-align: center; padding: 0 22px; }
 .empty-glyph {
   width: 74px; height: 74px; margin: 0 auto 18px; border-radius: 20px; display: grid; place-items: center;
-  font-size: 36px; color: var(--gold); border: 1px solid var(--line-strong);
+  border: 1px solid var(--line-strong);
   background: linear-gradient(145deg, rgba(255, 215, 0, .16), rgba(205, 127, 50, .07));
   box-shadow: 0 0 50px rgba(255, 191, 0, .12);
 }
+.empty-glyph svg { width: 56px; height: 56px; display: block; }
 .empty h1 {
   margin: 0 0 8px; font-size: 30px; letter-spacing: -.01em;
   background: linear-gradient(90deg, var(--gold), var(--amber) 55%, var(--bronze));
@@ -618,7 +676,10 @@ button, textarea { font: inherit; color: inherit; }
   display: flex; align-items: center; gap: 8px; margin-bottom: 8px; color: var(--amber);
   font-weight: 700; font-size: 13px; letter-spacing: .04em;
 }
-.msg.assistant .who::before { content: "☤"; font-size: 15px; }
+.msg.assistant .who::before {
+  content: ""; width: 16px; height: 16px; flex: 0 0 16px; display: inline-block;
+  background: url("{{LOGO_MARK_DATA}}") center / contain no-repeat;
+}
 .msg.assistant .who small { color: var(--faint); font-weight: 500; letter-spacing: 0; }
 .msg.assistant .body { position: relative; }
 .msg.assistant .body.streaming::after {
@@ -706,7 +767,7 @@ textarea#prompt::placeholder { color: var(--faint); }
 <div class="app">
   <aside class="sidebar" id="sidebar">
     <div class="brand">
-      <div class="brand-mark">☤</div>
+      <div class="brand-mark">{{LOGO_MARK}}</div>
       <div class="brand-text"><b>HELIX AGENT</b><span>web ui · v{{VERSION}}</span></div>
     </div>
     <button class="new-chat" id="newChat" title="Start a new conversation">+ New chat</button>
@@ -716,6 +777,7 @@ textarea#prompt::placeholder { color: var(--faint); }
       <div class="row"><span><i class="dot"></i>Model</span><span id="footModel">—</span></div>
       <div class="row"><span>Workspace</span><span id="footWorkspace">—</span></div>
       <div class="row"><span>Tools</span><span id="footTools">—</span></div>
+      <div class="row"><span>Update</span><span id="footUpdateVal">—</span></div>
     </div>
   </aside>
 
@@ -726,9 +788,10 @@ textarea#prompt::placeholder { color: var(--faint); }
       <div class="model-pill" id="modelPill">—</div>
     </header>
     <div class="banner" id="banner"></div>
+    <div class="banner info" id="updateBanner"></div>
     <div class="scroll" id="scroll">
       <div class="empty" id="empty">
-        <div class="empty-glyph">☤</div>
+        <div class="empty-glyph">{{LOGO_MARK}}</div>
         <h1>What are we building?</h1>
         <p>Helix can read and edit your workspace, search the web, delegate side tasks to sub-agents, run MCP tools and keep sessions saved locally.</p>
         <div class="chips">
@@ -840,15 +903,33 @@ textarea#prompt::placeholder { color: var(--faint); }
 
   function applyState(s) {
     $("footModel").textContent = (s.provider || "?") + " · " + (s.model || "?");
-    $("modelPill").textContent = (s.provider || "?") + " · " + (s.model || "not configured");
-    $("footWorkspace").textContent = s.workspace || "—";
-    $("footWorkspace").title = s.workspace || "";
-    $("footTools").textContent = (s.tools || []).length + " tools";
-    $("topTitle").firstChild.nodeValue = currentSession ? "Session " : "New conversation ";
-    $("topSession").textContent = currentSession ? "· " + currentSession : "";
-    if (s.error) toast("Configuration: " + s.error + " — run `helix setup` in a terminal.");
-    else clearToast();
-    renderSessions(s.sessions || []);
+  $("modelPill").textContent = (s.provider || "?") + " · " + (s.model || "not configured");
+  $("footWorkspace").textContent = s.workspace || "—";
+  $("footWorkspace").title = s.workspace || "";
+  $("footTools").textContent = (s.tools || []).length + " tools";
+  $("topTitle").firstChild.nodeValue = currentSession ? "Session " : "New conversation ";
+  $("topSession").textContent = currentSession ? "· " + currentSession : "";
+  const up = s.update || null;
+  const upVal = $("footUpdateVal"), upBannerBox = $("updateBanner");
+  if (up && up.available) {
+    upVal.textContent = up.behind ? ("⚠ " + up.behind + " behind") : "⚠ available";
+    upVal.classList.add("warn");
+    upVal.title = (up.notice || "Update available") + " — run: helix update";
+    upBannerBox.textContent = "⚠ " + (up.notice ? up.notice.replace(/^⚠\s*/, "") : "update available — run helix update");
+    upBannerBox.classList.add("show");
+  } else if (up) {
+    upVal.textContent = "up to date";
+    upVal.classList.remove("warn");
+    upVal.title = up.current ? ("local " + up.current) : "";
+    upBannerBox.classList.remove("show");
+  } else {
+    upVal.textContent = "—";
+    upVal.classList.remove("warn");
+    upBannerBox.classList.remove("show");
+  }
+  if (s.error) toast("Configuration: " + s.error + " — run `helix setup` in a terminal.");
+  else clearToast();
+  renderSessions(s.sessions || []);
   }
 
   function renderSessions(sessions) {

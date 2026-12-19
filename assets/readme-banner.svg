@@ -1,64 +1,90 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="320" viewBox="0 0 1280 320" role="img" aria-labelledby="title description">
-  <title id="title">Helix — a tool-using AI agent for the terminal</title>
-  <desc id="description">A restrained dark banner with Helix branding and a static abstract helix motif.</desc>
+<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="420" viewBox="0 0 1280 420" role="img" aria-label="Helix — a tool-using AI agent for your terminal and your browser">
   <defs>
-    <linearGradient id="background" x1="0" y1="0" x2="1" y2="1">
-      <stop offset="0" stop-color="#0c111d"/>
-      <stop offset="1" stop-color="#111827"/>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#15110a"/>
+      <stop offset="0.55" stop-color="#0c0a07"/>
+      <stop offset="1" stop-color="#171106"/>
     </linearGradient>
-    <linearGradient id="accent" x1="0" y1="0" x2="1" y2="0">
-      <stop offset="0" stop-color="#a78bfa"/>
-      <stop offset="1" stop-color="#67e8f9"/>
+    <linearGradient id="gold" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0" stop-color="#FFE066"/>
+      <stop offset="0.5" stop-color="#FFD700"/>
+      <stop offset="1" stop-color="#CD7F32"/>
     </linearGradient>
-    <linearGradient id="strandA" x1="0" y1="0" x2="1" y2="1">
-      <stop offset="0" stop-color="#a78bfa" stop-opacity="0.9"/>
-      <stop offset="1" stop-color="#c4b5fd" stop-opacity="0.55"/>
-    </linearGradient>
-    <linearGradient id="strandB" x1="0" y1="1" x2="1" y2="0">
-      <stop offset="0" stop-color="#67e8f9" stop-opacity="0.5"/>
-      <stop offset="1" stop-color="#67e8f9" stop-opacity="0.9"/>
-    </linearGradient>
-    <radialGradient id="glow" cx="0.5" cy="0.5" r="0.5">
-      <stop offset="0" stop-color="#7663d8" stop-opacity="0.13"/>
-      <stop offset="1" stop-color="#7663d8" stop-opacity="0"/>
+    <radialGradient id="halo" cx="0.5" cy="0.5" r="0.5">
+      <stop offset="0" stop-color="#FFBF00" stop-opacity="0.16"/>
+      <stop offset="1" stop-color="#FFBF00" stop-opacity="0"/>
     </radialGradient>
-    <clipPath id="frame">
-      <rect x="1" y="1" width="1278" height="318" rx="22"/>
-    </clipPath>
+    
+    <linearGradient id="lg-tile" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#1b1508"/>
+      <stop offset="1" stop-color="#0a0804"/>
+    </linearGradient>
+    <linearGradient id="lg-gold" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#FFE066"/>
+      <stop offset="0.5" stop-color="#FFD700"/>
+      <stop offset="1" stop-color="#CD7F32"/>
+    </linearGradient>
+    <linearGradient id="lg-amber" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#FFBF00"/>
+      <stop offset="1" stop-color="#B8732A"/>
+    </linearGradient>
+    <radialGradient id="lg-glow" cx="0.5" cy="0.5" r="0.5">
+      <stop offset="0" stop-color="#FFD700" stop-opacity="0.38"/>
+      <stop offset="1" stop-color="#FFD700" stop-opacity="0"/>
+    </radialGradient>
+  
   </defs>
 
-  <g clip-path="url(#frame)">
-    <rect width="1280" height="320" fill="url(#background)"/>
-    <ellipse cx="1050" cy="158" rx="330" ry="240" fill="url(#glow)"/>
-    <path d="M0 270H1280" stroke="#8b97ad" stroke-opacity="0.12"/>
-    <path d="M680 0V320" stroke="#8b97ad" stroke-opacity="0.08"/>
-
-    <rect x="72" y="54" width="3" height="158" rx="1.5" fill="url(#accent)"/>
-    <text x="96" y="76" fill="#a9b5cc" font-family="Inter, ui-sans-serif, system-ui, -apple-system, Segoe UI, sans-serif" font-size="11" font-weight="650" letter-spacing="2">OPEN-SOURCE · PYTHON CLI</text>
-    <text x="92" y="158" fill="#f8fafc" font-family="Inter, ui-sans-serif, system-ui, -apple-system, Segoe UI, sans-serif" font-size="74" font-weight="750" letter-spacing="-3">Helix</text>
-    <text x="96" y="195" fill="#e2e8f0" font-family="Inter, ui-sans-serif, system-ui, -apple-system, Segoe UI, sans-serif" font-size="20" font-weight="550">Tool-using AI for your terminal workspace.</text>
-    <text x="96" y="225" fill="#aab4c8" font-family="Inter, ui-sans-serif, system-ui, -apple-system, Segoe UI, sans-serif" font-size="14">Bring a model. Give it practical tools. Keep control.</text>
-
-    <text x="96" y="297" fill="#aab4c8" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="11" letter-spacing="1.2">PYTHON 3.10+</text>
-    <path d="M216 287v15" stroke="#445066"/>
-    <text x="238" y="297" fill="#aab4c8" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="11" letter-spacing="1.2">STANDARD LIBRARY</text>
-    <path d="M397 287v15" stroke="#445066"/>
-    <text x="419" y="297" fill="#aab4c8" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="11" letter-spacing="1.2">MIT LICENSE</text>
-
-    <g fill="none" stroke-linecap="round">
-      <path d="M790 82C930 82 965 238 1105 238" stroke="url(#strandA)" stroke-width="7"/>
-      <path d="M790 238C930 238 965 82 1105 82" stroke="url(#strandB)" stroke-width="7"/>
-      <path d="M832 96L1066 224M872 123L1027 197M918 154L980 166M872 197L1027 123M832 224L1066 96" stroke="#9ba7c0" stroke-opacity="0.24" stroke-width="1.5"/>
-    </g>
-    <g fill="#0e1422" stroke-width="3">
-      <circle cx="790" cy="82" r="6" stroke="#a78bfa"/>
-      <circle cx="790" cy="238" r="6" stroke="#67e8f9"/>
-      <circle cx="1105" cy="82" r="6" stroke="#67e8f9"/>
-      <circle cx="1105" cy="238" r="6" stroke="#c4b5fd"/>
-    </g>
-    <text x="1172" y="166" fill="#728099" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="10" letter-spacing="1.4" text-anchor="end">MODEL</text>
-    <text x="790" y="282" fill="#728099" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="10" letter-spacing="1.4">TOOLS</text>
+  <rect x="10" y="10" width="1260" height="400" rx="26" fill="url(#bg)" stroke="rgba(205,127,50,0.45)" stroke-width="2"/>
+  <circle cx="1010" cy="210" r="330" fill="url(#halo)"/>
+  <g opacity="0.5" stroke="rgba(205,127,50,0.10)" stroke-width="1">
+    <path d="M10 110H1270M10 210H1270M10 310H1270"/>
+    <path d="M360 10V410M640 10V410M920 10V410"/>
   </g>
 
-  <rect x="1" y="1" width="1278" height="318" rx="22" fill="none" stroke="#39445a" stroke-opacity="0.8"/>
+  <rect x="64" y="82" width="6" height="196" rx="3" fill="url(#gold)"/>
+
+  <text x="94" y="104" font-family="ui-monospace,Menlo,Consolas,monospace" font-size="15" letter-spacing="2.6" fill="#B8860B">OPEN-SOURCE · PYTHON 3.10+ · ZERO DEPENDENCIES</text>
+  <text x="90" y="196" font-family="ui-sans-serif,system-ui,-apple-system,Segoe UI,Roboto,sans-serif" font-size="96" font-weight="800" fill="url(#gold)" letter-spacing="-2">Helix</text>
+  <text x="94" y="250" font-family="ui-sans-serif,system-ui,-apple-system,Segoe UI,Roboto,sans-serif" font-size="27" font-weight="650" fill="#FFF8DC">Tool-using AI for your terminal and your browser.</text>
+  <text x="94" y="284" font-family="ui-sans-serif,system-ui,-apple-system,Segoe UI,Roboto,sans-serif" font-size="17" fill="#a39c93">Bring a model. Give it practical tools. Keep control.</text>
+
+  <rect x="92" y="336" width="106" height="30" rx="15" fill="rgba(255,191,0,0.07)" stroke="rgba(255,191,0,0.38)" stroke-width="1"/>
+  <text x="145" y="356" text-anchor="middle" font-family="ui-monospace,Menlo,Consolas,monospace" font-size="13" fill="#FFD700">Terminal UI</text>
+  <rect x="208" y="336" width="66" height="30" rx="15" fill="rgba(255,191,0,0.07)" stroke="rgba(255,191,0,0.38)" stroke-width="1"/>
+  <text x="241" y="356" text-anchor="middle" font-family="ui-monospace,Menlo,Consolas,monospace" font-size="13" fill="#FFD700">Web UI</text>
+  <rect x="284" y="336" width="90" height="30" rx="15" fill="rgba(255,191,0,0.07)" stroke="rgba(255,191,0,0.38)" stroke-width="1"/>
+  <text x="329" y="356" text-anchor="middle" font-family="ui-monospace,Menlo,Consolas,monospace" font-size="13" fill="#FFD700">Streaming</text>
+  <rect x="384" y="336" width="98" height="30" rx="15" fill="rgba(255,191,0,0.07)" stroke="rgba(255,191,0,0.38)" stroke-width="1"/>
+  <text x="433" y="356" text-anchor="middle" font-family="ui-monospace,Menlo,Consolas,monospace" font-size="13" fill="#FFD700">Sub-agents</text>
+  <rect x="492" y="336" width="42" height="30" rx="15" fill="rgba(255,191,0,0.07)" stroke="rgba(255,191,0,0.38)" stroke-width="1"/>
+  <text x="513" y="356" text-anchor="middle" font-family="ui-monospace,Menlo,Consolas,monospace" font-size="13" fill="#FFD700">MCP</text>
+  <rect x="544" y="336" width="90" height="30" rx="15" fill="rgba(255,191,0,0.07)" stroke="rgba(255,191,0,0.38)" stroke-width="1"/>
+  <text x="589" y="356" text-anchor="middle" font-family="ui-monospace,Menlo,Consolas,monospace" font-size="13" fill="#FFD700">Schedules</text>
+  <rect x="644" y="336" width="82" height="30" rx="15" fill="rgba(255,191,0,0.07)" stroke="rgba(255,191,0,0.38)" stroke-width="1"/>
+  <text x="685" y="356" text-anchor="middle" font-family="ui-monospace,Menlo,Consolas,monospace" font-size="13" fill="#FFD700">Telegram</text>
+
+  <line x1="94" y1="378" x2="1216" y2="378" stroke="rgba(205,127,50,0.22)" stroke-width="1"/>
+  <text x="94" y="400" font-family="ui-monospace,Menlo,Consolas,monospace" font-size="12" fill="#8a8378">PYTHON 3.10+    |    STANDARD LIBRARY    |    MIT LICENSE    |    v1.3.0</text>
+
+  <g transform="translate(930 78) scale(0.52)">
+
+  <circle cx="256" cy="256" r="204" fill="url(#lg-glow)"/>
+  <g fill="none" stroke="url(#lg-gold)" stroke-width="24" stroke-linecap="round" stroke-linejoin="round">
+    <polyline points="256.0 112.0 270.4 118.0 284.3 124.0 297.1 130.0 308.3 136.0 317.5 142.0 324.4 148.0 328.6 154.0 330.0 160.0 328.6 166.0 324.4 172.0 317.5 178.0 308.3 184.0 297.1 190.0 284.3 196.0 270.4 202.0 256.0 208.0 241.6 214.0 227.7 220.0 214.9 226.0 203.7 232.0 194.5 238.0 187.6 244.0 183.4 250.0 182.0 256.0 183.4 262.0 187.6 268.0 194.5 274.0 203.7 280.0 214.9 286.0 227.7 292.0 241.6 298.0 256.0 304.0 270.4 310.0 284.3 316.0 297.1 322.0 308.3 328.0 317.5 334.0 324.4 340.0 328.6 346.0 330.0 352.0 328.6 358.0 324.4 364.0 317.5 370.0 308.3 376.0 297.1 382.0 284.3 388.0 270.4 394.0 256.0 400.0"/>
+    <polyline points="256.0 112.0 241.6 118.0 227.7 124.0 214.9 130.0 203.7 136.0 194.5 142.0 187.6 148.0 183.4 154.0 182.0 160.0 183.4 166.0 187.6 172.0 194.5 178.0 203.7 184.0 214.9 190.0 227.7 196.0 241.6 202.0 256.0 208.0 270.4 214.0 284.3 220.0 297.1 226.0 308.3 232.0 317.5 238.0 324.4 244.0 328.6 250.0 330.0 256.0 328.6 262.0 324.4 268.0 317.5 274.0 308.3 280.0 297.1 286.0 284.3 292.0 270.4 298.0 256.0 304.0 241.6 310.0 227.7 316.0 214.9 322.0 203.7 328.0 194.5 334.0 187.6 340.0 183.4 346.0 182.0 352.0 183.4 358.0 187.6 364.0 194.5 370.0 203.7 376.0 214.9 382.0 227.7 388.0 241.6 394.0 256.0 400.0"/>
+  </g>
+  <g stroke="url(#lg-amber)" stroke-width="13" stroke-linecap="round">
+    <line x1="189.0" y1="146.6" x2="323.0" y2="146.6"/>
+    <line x1="233.1" y1="198.4" x2="278.9" y2="198.4"/>
+    <line x1="182.0" y1="256.0" x2="330.0" y2="256.0"/>
+    <line x1="233.1" y1="313.6" x2="278.9" y2="313.6"/>
+    <line x1="189.0" y1="365.4" x2="323.0" y2="365.4"/>
+  </g>
+  <g fill="#FFF3B0">
+    <circle cx="256" cy="112" r="9"/>
+    <circle cx="256" cy="400" r="9"/>
+  </g>
+
+  </g>
 </svg>

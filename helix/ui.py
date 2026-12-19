@@ -52,7 +52,7 @@ ACCENT = AMBER
 GRADIENT = [GOLD, AMBER, BRONZE, DARKGOLD]
 
 BRAND = "Helix"
-BRAND_GLYPH = "☤"
+BRAND_GLYPH = "✦"
 
 _ANSI_RE = re.compile(r"\x1b\[[0-9;]*m")
 
@@ -183,26 +183,23 @@ LOGO_SMALL = [
 ]
 LOGO_GRADIENT = [GOLD, GOLD, AMBER, AMBER, BRONZE, BRONZE]
 
-# Hero art (Hermes Agent, MIT license) painted in the gold gradient.
+# Hero art: an original braille double helix (two strands crossing with rungs).
 HERO_ART = [
-    "⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⢀⣀⡀⠀⣀⣀⠀⢀⣀⡀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀",
-    "⠀⠀⠀⠀⠀⠀⢀⣠⣴⣾⣿⣿⣇⠸⣿⣿⠇⣸⣿⣿⣷⣦⣄⡀⠀⠀⠀⠀⠀⠀",
-    "⠀⢀⣠⣴⣶⠿⠋⣩⡿⣿⡿⠻⣿⡇⢠⡄⢸⣿⠟⢿⣿⢿⣍⠙⠿⣶⣦⣄⡀⠀",
-    "⠀⠀⠉⠉⠁⠶⠟⠋⠀⠉⠀⢀⣈⣁⡈⢁⣈⣁⡀⠀⠉⠀⠙⠻⠶⠈⠉⠉⠀⠀",
-    "⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⣴⣿⡿⠛⢁⡈⠛⢿⣿⣦⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀",
-    "⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠿⣿⣦⣤⣈⠁⢠⣴⣿⠿⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀",
-    "⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠈⠉⠻⢿⣿⣦⡉⠁⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀",
-    "⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠘⢷⣦⣈⠛⠃⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀",
-    "⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⢠⣴⠦⠈⠙⠿⣦⡄⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀",
-    "⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠸⣿⣤⡈⠁⢤⣿⠇⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀",
-    "⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠉⠛⠷⠄⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀",
-    "⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⢀⣀⠑⢶⣄⡀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀",
-    "⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⣿⠁⢰⡆⠈⡿⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀",
-    "⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠈⠳⠈⣡⠞⠁⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀",
-    "⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠈⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀",
+    "⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⢀⣀⠠⠤⢀⣀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀",
+    "⠀⠀⠀⠀⠀⠀⠀⣀⡤⠖⠒⠚⠛⠒⠒⠒⠒⠒⠒⠚⠛⠒⠒⠦⣄⡀⠀⠀⠀⠀⠀⠀",
+    "⠀⠀⠀⠀⢠⣾⣋⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀⣈⣻⣦⠀⠀⠀⠀",
+    "⠀⠀⠀⠀⠀⠙⠳⠤⣀⡀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⣀⡠⠴⠛⠁⠀⠀⠀⠀",
+    "⠀⠀⠀⠀⠀⠀⠀⠀⠀⠈⠉⠒⠒⠶⠖⣒⣒⡒⠶⠖⠒⠊⠉⠀⠀⠀⠀⠀⠀⠀⠀⠀",
+    "⠀⠀⠀⠀⠀⠀⠀⠀⢀⣀⠤⠄⠒⠂⠉⠁⠀⠉⠁⠒⠂⠤⢄⣀⠀⠀⠀⠀⠀⠀⠀⠀",
+    "⠀⠀⠀⠀⢀⣤⠖⠋⠉⠉⠉⠉⠉⠉⠉⠉⠉⠉⠉⠉⠉⠉⠉⠉⠉⠓⢦⣄⠀⠀⠀⠀",
+    "⠀⠀⠀⠀⠈⠿⢦⣤⠤⠤⠤⠤⠤⠤⠤⠤⠤⠤⠤⠤⠤⠤⠤⠤⢤⣤⠾⠏⠀⠀⠀⠀",
+    "⠀⠀⠀⠀⠀⠀⠀⠈⠉⠒⠂⠤⢄⣀⠀⠀⠀⠀⢀⣀⠤⠄⠒⠊⠉⠀⠀⠀⠀⠀⠀⠀",
+    "⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⢀⣀⠠⠤⠙⠛⠙⠛⠡⠤⢀⣀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀",
+    "⠀⠀⠀⠀⠀⣀⡤⠴⠶⠭⠥⠤⠤⠤⠤⠤⠤⠤⠤⠤⠤⠤⠭⠵⠶⠤⣄⡀⠀⠀⠀⠀",
+    "⠀⠀⠀⠀⠘⠛⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠘⠛⠀⠀⠀⠀",
 ]
-HERO_GRADIENT = [BRONZE, BRONZE, AMBER, AMBER, GOLD, GOLD, AMBER, AMBER,
-                 BRONZE, BRONZE, DARKGOLD, DARKGOLD, AMBER, AMBER, BRONZE]
+HERO_GRADIENT = [BRONZE, BRONZE, AMBER, AMBER, GOLD, GOLD, GOLD, GOLD,
+                 AMBER, AMBER, BRONZE, BRONZE]
 
 
 def banner(theme: Optional[Theme] = None, animate: bool = True,
@@ -302,6 +299,9 @@ def _box(title: str, content: List[str], theme: Theme, width: int) -> List[str]:
     width = max(36, width)
     inner = width - 4
     if title:
+        max_title = max(4, width - 9)
+        if len(title) > max_title:
+            title = title[: max_title - 1] + "…"
         fill = max(0, width - len(title) - 5)
         top = (
             theme.paint(BRONZE, "╭─ ")
@@ -344,6 +344,9 @@ def welcome(
     skills: Sequence[str] = (),
     version: str = "",
     theme: Optional[Theme] = None,
+    commit: str = "",
+    release: str = "",
+    update: Optional[dict] = None,
 ) -> None:
     """Print the Hermes-style welcome screen: logo, hero art and info panel."""
     theme = theme or Theme()
@@ -403,6 +406,16 @@ def welcome(
     )
     right.append(theme.paint(DARKGOLD, _clip_plain(summary, right_width)))
 
+    notice = ""
+    if update and update.get("available"):
+        behind = update.get("behind")
+        if isinstance(behind, int) and not isinstance(behind, bool):
+            notice = (
+                f"⚠ {behind} commit{'s' if behind != 1 else ''} behind — run helix update"
+            )
+        else:
+            notice = "⚠ update available — run helix update"
+
     if two_col:
         rows = max(len(left), len(right))
         content: List[str] = []
@@ -413,8 +426,18 @@ def welcome(
             content.append(left_row + " " * pad + right_row)
     else:
         content = left + [""] + right
+    if notice:
+        content.append("")
+        content.append(theme.paint(YELLOW, notice, bold=True))
 
-    title = f"Helix Agent v{version}" if version else "Helix Agent"
+    title = "Helix Agent"
+    if version:
+        title = f"Helix Agent v{version}"
+        if release:
+            title += f" ({release})"
+        title += " · stable"
+        if commit:
+            title += f" · local {commit}"
     for line in _box(title, content, theme, width):
         print(line)
     print()
