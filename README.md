@@ -173,7 +173,7 @@ In PowerShell, set the key with `$env:OPENROUTER_API_KEY = "your-key"` and run t
 
 | Capability | Details |
 | --- | --- |
-| Hermes-style terminal UI | Gold-on-dark theme, hero banner, transcript rules, Markdown rendering, one-line tool rows with timing, live spinner and per-turn footer. |
+| Hermes-style terminal UI | Gold-on-dark theme, hero banner, transcript rules, Markdown rendering, one-line tool rows with timing, live spinner, per-turn footer and a live status line (context bar, session clock, tokens/s) above the prompt. |
 | Local web UI | `helix web` serves a browser chat with streaming answers, inline tool cards, Markdown and a session sidebar — no CDN, no build step. |
 | One-command installer | `install.sh` / `install.ps1` download Helix, add a `helix` launcher to PATH, launch setup and support `helix update`. |
 | Live streaming | Answers stream token by token from OpenAI-compatible, Anthropic and Gemini endpoints (`stream` setting, on by default). |
@@ -456,7 +456,7 @@ Run the offline test suite from the repository root:
 python3 -m unittest discover -s tests -v
 ```
 
-The 142 tests cover provider request and response handling, live SSE streaming over a local HTTP server, workspace tools and path boundaries, agent tool loops, sessions and session search, context compaction, sub-agents and parallel batches, named profiles, the MCP client, the Telegram gateway loop, the web UI (HTTP routes, SSE chat, sessions, `helix web`), agent-facing job management tools, and configuration. They do not make external network requests.
+The 144 tests cover provider request and response handling, live SSE streaming over a local HTTP server, workspace tools and path boundaries, agent tool loops, sessions and session search, context compaction, sub-agents and parallel batches, named profiles, the MCP client, the Telegram gateway loop, the web UI (HTTP routes, SSE chat, sessions, `helix web`), agent-facing job management tools, and configuration. They do not make external network requests.
 
 ---
 

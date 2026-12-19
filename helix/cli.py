@@ -496,7 +496,18 @@ def cmd_chat(args) -> int:
     if messages:
         ui.info(f"resumed session {session} with {len(messages)} message(s)")
 
+    chat_started = time.monotonic()
     while True:
+        _turns = sum(1 for m in messages if m.role == "assistant")
+        _chars = sum(len(m.content or "") for m in messages)
+        _limit = max(1, int(settings.max_tokens or 2048)) * 50
+        _tps = (_chars / 4.0) / max(1e-6, time.monotonic() - chat_started)
+        print(ui.status_line(
+            resolved.provider, resolved.model, _chars, _limit, _turns,
+            time.monotonic() - chat_started, tokens_per_second=_tps,
+            tool_calls=sum(len(m.tool_calls) for m in messages), theme=theme,
+        ))
+        print(ui.input_hint(theme))
         try:
             line = ui.prompt_input(
                 theme.paint(ui.AMBER, "❯ ", bold=True), CHAT_COMMANDS

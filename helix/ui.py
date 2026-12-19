@@ -999,6 +999,65 @@ def turn_footer(elapsed: float, tool_calls: int = 0, errors: int = 0,
     print(theme.paint(MUTED, "─ " + " · ".join(parts) + f" · {clock}"))
 
 
+def status_line(
+    provider: str,
+    model: str,
+    context_chars: int,
+    context_limit: int,
+    turn_count: int,
+    elapsed_seconds: float,
+    tokens_per_second: float = 0.0,
+    tool_calls: int = 0,
+    theme: Optional[Theme] = None,
+) -> str:
+    """One-line Hermes-style status: model · context bar · live time · clock.
+
+    Rendered above the input prompt each turn; plain string so callers can
+    test it without a TTY.
+    """
+    theme = theme or Theme()
+    pct = (
+        max(0.0, min(1.0, context_chars / float(context_limit)))
+        if context_limit > 0
+        else 0.0
+    )
+    filled = round(pct * 10)
+    bar = "█" * filled + "░" * (10 - filled)
+    used_k = context_chars / 1000.0
+    limit_k = context_limit / 1000.0
+    if limit_k >= 1000:
+        limit_text = f"{limit_k / 1000:.0f}M"
+    else:
+        limit_text = f"{limit_k:.0f}K"
+    used_text = f"{used_k:.1f}K" if used_k < 1000 else f"{used_k / 1000:.1f}M"
+    minutes = int(elapsed_seconds // 60)
+    seconds = int(elapsed_seconds % 60)
+    session_clock = f"{minutes}m" if minutes else f"{seconds}s"
+    now = datetime.now().strftime("%I:%M %p").lstrip("0")
+    parts = [
+        theme.paint(GOLD, BRAND_GLYPH, bold=True),
+        theme.paint(TEXT, f"{(model or provider or 'helix').split('/')[-1]}", bold=True),
+        theme.paint(MUTED, f"· {used_text}/{limit_text}"),
+        theme.paint(AMBER if pct < 0.8 else YELLOW, f"[{bar}]"),
+        theme.paint(MUTED, f"· {round(pct * 100)}%"),
+        theme.paint(GREEN, "●"),
+        theme.paint(MUTED, f"live {session_clock}"),
+        theme.paint(MUTED, f"· ↑{tokens_per_second:.0f} t/s" if tokens_per_second else ""),
+        theme.paint(MUTED, f"· {tool_calls} tool" + ("s" if tool_calls != 1 else "") if tool_calls else ""),
+        theme.paint(MUTED, f"· {now}"),
+    ]
+    line = " ".join(part for part in parts if part.strip(" ·"))
+    return line
+
+
+def input_hint(theme: Optional[Theme] = None) -> str:
+    """The faint ``/ commands · @ files · ! shell`` hint under the status line."""
+    theme = theme or Theme()
+    return theme.paint(
+        FAINT, "  / commands · @ files · ! shell · Tab complete · Ctrl+C cancel"
+    )
+
+
 def streaming_status(provider: str, model: str, theme: Optional[Theme] = None) -> None:
     """Print a one-line animated progress bar; kept for compatibility."""
     theme = theme or Theme()
