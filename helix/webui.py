@@ -8,6 +8,7 @@ over Server-Sent Events while the agent works, with tool calls shown inline.
 from __future__ import annotations
 
 import json
+import os
 import queue
 import secrets
 import threading
@@ -167,6 +168,7 @@ class WebApp:
             skills = []
         payload = {
             "version": __version__,
+            "profile": os.getenv("HELIX_PROFILE") or "default",
             "provider": resolved.provider,
             "model": resolved.model,
             "workspace": str(self.workspace),
@@ -904,6 +906,9 @@ textarea#prompt::placeholder { color: var(--faint); }
   function applyState(s) {
     $("footModel").textContent = (s.provider || "?") + " · " + (s.model || "?");
   $("modelPill").textContent = (s.provider || "?") + " · " + (s.model || "not configured");
+  if (s.profile && s.profile !== "default") {
+    $("modelPill").textContent += " · " + s.profile;
+  }
   $("footWorkspace").textContent = s.workspace || "—";
   $("footWorkspace").title = s.workspace || "";
   $("footTools").textContent = (s.tools || []).length + " tools";
