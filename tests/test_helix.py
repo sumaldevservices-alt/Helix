@@ -14,6 +14,8 @@ from helix.config import (
     mask_key,
     resolve,
 )
+from helix.memory import Memory
+from helix.prompt import build_system
 from helix.providers import (
     PRESETS,
     AnthropicProvider,
@@ -27,6 +29,7 @@ from helix.providers import (
     normalize_provider,
 )
 from helix.sessions import SessionError, SessionStore
+from helix.skills import create_skill, discover
 from helix.tools import ToolRegistry
 
 
@@ -591,6 +594,132 @@ class ConfigTest(unittest.TestCase):
         self.assertEqual(mask_key(""), "(not set)")
         self.assertEqual(mask_key("abcdef"), "••••••")
         self.assertEqual(mask_key("sk-ant-1234567890"), "sk-a…7890")
+
+
+class SkillsTest(unittest.TestCase):
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.workspace = Path(self._tmp.name) / "ws"
+        self.workspace.mkdir()
+        self.home = Path(self._tmp.name) / "home"
+
+    def tearDown(self):
+        self._tmp.cleanup()
+
+    def test_discover_and_load_skill(self):
+        skill_dir = self.workspace / ".claude" / "skills" / "secure-code-review"
+        skill_dir.mkdir(parents=True)
+        (skill_dir / "SKILL.md").write_text(
+            "---\nname: secure-code-review\n"
+            'description: "Use when reviewing code for security bugs"\n---\n\n'
+            "# Secure code review\n\n## Do not\n- skip authz\n",
+            encoding="utf-8",
+        )
+        skills = discover(self.workspace, self.home)
+        self.assertEqual([s.name for s in skills], ["secure-code-review"])
+        self.assertEqual(
+            skills[0].description, "Use when reviewing code for security bugs"
+        )
+        self.assertIn("skip authz", skills[0].body)
+
+        registry = ToolRegistry(self.workspace, skills=skills)
+        self.assertIn("load_skill", registry.names())
+        content, error = registry.call("load_skill", {"name": "secure-code-review"})
+        self.assertFalse(error)
+        self.assertIn("skip authz", content)
+        content, error = registry.call("load_skill", {"name": "nope"})
+        self.assertTrue(error)
+        self.assertIn("available", content)
+
+    def test_create_skill_and_duplicate(self):
+        folder = self.workspace / ".helix" / "skills" / "my-skill"
+        path = create_skill(folder, "my-skill", "Use when testing")
+        self.assertTrue(path.exists())
+        self.assertIn("Use when testing", path.read_text(encoding="utf-8"))
+        skills = discover(self.workspace, self.home)
+        self.assertEqual(skills[0].name, "my-skill")
+        with self.assertRaises(ValueError):
+            create_skill(folder, "my-skill", "again")
+
+
+class MemoryTest(unittest.TestCase):
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.workspace = Path(self._tmp.name) / "ws"
+        self.workspace.mkdir()
+        self.home = Path(self._tmp.name) / "home"
+        self.memory = Memory(self.home)
+
+    def tearDown(self):
+        self._tmp.cleanup()
+
+    def test_remember_and_prompt(self):
+        self.assertEqual(self.memory.prompt(), "")
+        self.memory.remember("deploys use systemd on the VPS")
+        self.memory.remember_user("prefers FastAPI and Python 3.12")
+        prompt = self.memory.prompt()
+        self.assertIn("MEMORY", prompt)
+        self.assertIn("deploys use systemd", prompt)
+        self.assertIn("USER PROFILE", prompt)
+        self.assertIn("prefers FastAPI", prompt)
+        self.assertIn("remember_user", prompt)
+
+    def test_context_files_and_build_system(self):
+        (self.workspace / "AGENTS.md").write_text(
+            "Run tests with pytest.", encoding="utf-8"
+        )
+        registry = ToolRegistry(self.workspace, memory=self.memory)
+        self.assertIn("remember", registry.names())
+        content, error = registry.call("remember", {"text": "tests use pytest"})
+        self.assertFalse(error)
+        self.assertIn("MEMORY.md", content)
+
+        system = build_system("base system", self.workspace, self.memory, [])
+        self.assertIn("base system", system)
+        self.assertIn("Run tests with pytest.", system)
+        self.assertIn("tests use pytest", system)
+
+
+class RetryTest(unittest.TestCase):
+    def test_retries_429_then_succeeds(self):
+        class Flaky(OpenAICompatProvider):
+            def __init__(self):
+                super().__init__(
+                    model="m", api_key="k", base_url="http://x/v1", retry_backoff=0
+                )
+                self.attempts = 0
+
+            def _request_json(self, url, headers, payload):
+                self.attempts += 1
+                if self.attempts < 3:
+                    raise ProviderError("busy", status=429)
+                return {
+                    "choices": [
+                        {"message": {"content": "ok"}, "finish_reason": "stop"}
+                    ]
+                }
+
+        provider = Flaky()
+        data = provider._post_json("http://x/v1/chat/completions", {}, {})
+        self.assertEqual(provider.attempts, 3)
+        self.assertEqual(data["choices"][0]["message"]["content"], "ok")
+
+    def test_400_is_not_retried(self):
+        class Bad(OpenAICompatProvider):
+            def __init__(self):
+                super().__init__(
+                    model="m", api_key="k", base_url="http://x/v1", retry_backoff=0
+                )
+                self.attempts = 0
+
+            def _request_json(self, url, headers, payload):
+                self.attempts += 1
+                raise ProviderError("bad request", status=400)
+
+        provider = Bad()
+        with self.assertRaises(ProviderError):
+            provider._post_json("http://x/v1/chat/completions", {}, {})
+        self.assertEqual(provider.attempts, 1)
 
 
 if __name__ == "__main__":

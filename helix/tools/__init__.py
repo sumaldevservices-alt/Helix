@@ -35,10 +35,18 @@ def _schema(properties: Dict[str, Any], required: Optional[List[str]] = None):
 class ToolRegistry:
     """A small registry of tools that operate inside one workspace folder."""
 
-    def __init__(self, workspace: Path, allow_shell: bool = False):
+    def __init__(
+        self,
+        workspace: Path,
+        allow_shell: bool = False,
+        skills: Optional[List[Any]] = None,
+        memory: Optional[Any] = None,
+    ):
         self.workspace = Path(workspace).resolve()
         self.tools: Dict[str, Tool] = {}
         self._register_defaults()
+        self._register_skills(skills or [])
+        self._register_memory(memory)
         if allow_shell:
             self.register(
                 Tool(
@@ -162,6 +170,93 @@ class ToolRegistry:
                     ["url"],
                 ),
                 handler=lambda url, max_chars=web.MAX_CHARS: web.fetch_url(url, max_chars),
+            )
+        )
+
+    def _register_skills(self, skills: List[Any]) -> None:
+        if not skills:
+            return
+        by_name = {skill.name: skill for skill in skills}
+
+        def load_skill(name: str) -> str:
+            skill = by_name.get(name)
+            if skill is None:
+                available = ", ".join(sorted(by_name)) or "none"
+                raise fs.ToolError(
+                    f"unknown skill: {name}. Available skills: {available}"
+                )
+            return (
+                f"SKILL: {skill.name}\n{skill.description}\n\n{skill.body}\n\n"
+                "Follow this skill's process and its \"do not\" rules."
+            )
+
+        self.register(
+            Tool(
+                name="list_skills",
+                description="List the skills available in this workspace and home.",
+                parameters=_schema({}),
+                handler=lambda: "\n".join(skill.summary() for skill in skills),
+            )
+        )
+        self.register(
+            Tool(
+                name="load_skill",
+                description=(
+                    "Load the full instructions of a skill (agentskills.io SKILL.md). "
+                    "Call it when a task matches the skill description in the SKILLS catalogue."
+                ),
+                parameters=_schema(
+                    {
+                        "name": {
+                            "type": "string",
+                            "description": "Skill name from the SKILLS catalogue",
+                        }
+                    },
+                    ["name"],
+                ),
+                handler=load_skill,
+            )
+        )
+
+    def _register_memory(self, memory) -> None:
+        if memory is None:
+            return
+        self.register(
+            Tool(
+                name="remember",
+                description=(
+                    "Save a durable note for yourself (MEMORY.md) that is shown in "
+                    "the system prompt of future sessions."
+                ),
+                parameters=_schema(
+                    {
+                        "text": {
+                            "type": "string",
+                            "description": "What to remember (one or two sentences)",
+                        }
+                    },
+                    ["text"],
+                ),
+                handler=memory.remember,
+            )
+        )
+        self.register(
+            Tool(
+                name="remember_user",
+                description=(
+                    "Save a durable fact about the user (USER.md): preferences, "
+                    "stack, timezone, what they are building."
+                ),
+                parameters=_schema(
+                    {
+                        "text": {
+                            "type": "string",
+                            "description": "What to remember about the user",
+                        }
+                    },
+                    ["text"],
+                ),
+                handler=memory.remember_user,
             )
         )
 

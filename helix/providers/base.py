@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import time
 import urllib.error
 import urllib.request
 from dataclasses import dataclass, field
@@ -56,6 +57,8 @@ class BaseProvider:
         timeout: float = 120.0,
         max_tokens: int = 2048,
         temperature: Optional[float] = 0.7,
+        retries: int = 3,
+        retry_backoff: float = 0.5,
     ):
         self.model = model
         self.api_key = api_key
@@ -63,6 +66,8 @@ class BaseProvider:
         self.timeout = timeout
         self.max_tokens = max_tokens
         self.temperature = temperature
+        self.retries = max(1, int(retries))
+        self.retry_backoff = max(0.0, float(retry_backoff))
 
     def complete(
         self,
@@ -74,6 +79,23 @@ class BaseProvider:
         raise NotImplementedError
 
     def _post_json(
+        self, url: str, headers: Dict[str, str], payload: Dict[str, Any]
+    ) -> Dict[str, Any]:
+        """POST JSON, retrying on network errors, 429 and 5xx with backoff."""
+        attempt = 0
+        while True:
+            try:
+                return self._request_json(url, headers, payload)
+            except ProviderError as exc:
+                attempt += 1
+                status = exc.status
+                retryable = status is None or status == 429 or status >= 500
+                if not retryable or attempt >= self.retries:
+                    raise
+                if self.retry_backoff:
+                    time.sleep(self.retry_backoff * (2 ** (attempt - 1)))
+
+    def _request_json(
         self, url: str, headers: Dict[str, str], payload: Dict[str, Any]
     ) -> Dict[str, Any]:
         data = json.dumps(payload).encode("utf-8")

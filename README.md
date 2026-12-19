@@ -29,6 +29,10 @@
 | 🔧 **Real tool loop** | The agent can `read_file`, `write_file`, `append_file`, `list_dir`, `search_files` (glob) and `fetch_url` (http/https text) — all workspace-sandboxed, every path checked to stay inside your project folder. |
 | 🐚 **Shell, opt-in** | `run_command` only exists when you enable it (`--allow-shell` / `allow_shell`), always needs approval (or `--yes`), and returns the exit code + output. |
 | 🗂️ **Sessions** | `--session NAME` saves every exchange to `~/.helix/sessions/NAME.json`; `helix sessions list` / `show` / `export` / `delete`, and `/save`, `/load` inside chat. |
+| 🧠 **Skills (agentskills.io)** | Drop a `SKILL.md` into `.helix/skills/<name>/`, `.claude/skills/<name>/` or `~/.helix/skills/<name>/`; the model sees a compact catalogue and calls `load_skill` only when a task matches. Manage with `helix skills list` / `show` / `new`. |
+| 💾 **Persistent memory** | The agent can `remember` its own notes (`~/.helix/MEMORY.md`) and `remember_user` facts about you (`~/.helix/USER.md`); both load into the system prompt of every session. Show them with `helix memory`. |
+| 📄 **Project context** | `HELIX.md`, `AGENTS.md` and `.helix/context.md` in the workspace are read into the system prompt automatically, every session. |
+| 🔁 **Retries with backoff** | Network errors, `429` and `5xx` responses are retried 3 times with exponential backoff; `400`/`401` fail fast. |
 | 🎨 **Animated terminal UI** | Gradient-sweeping ASCII banner, braille spinner with cycling colours, typewriter replies, coloured tool cards, `NO_COLOR` respected, and `--json` for clean pipelines. |
 | 🧩 **Zero dependencies** | Pure Python 3.10+ standard library. No SDKs, no pip install of clients — `urllib`, `json`, `argparse`, `subprocess`. |
 | 🔐 **Key hygiene** | API keys are never printed: `helix config` and `helix doctor` mask them (`sk-a…7890`) and show where the key came from (`flag`, `config file`, `env:ANTHROPIC_API_KEY`). |
@@ -62,6 +66,9 @@ Helix/
 │   ├── config.py          # Settings, env + config resolution, key source tracking
 │   ├── ui.py              # banner, gradient, Spinner, typewriter, tool cards
 │   ├── agent.py           # the model ↔ tool loop with approvals
+│   ├── skills.py          # agentskills.io SKILL.md discovery + catalogue
+│   ├── memory.py          # MEMORY.md, USER.md + project context files
+│   ├── prompt.py          # builds the full system prompt
 │   ├── sessions.py        # JSON session store (save/load/list/export/delete)
 │   ├── providers/
 │   │   ├── base.py        # Message, Turn, ToolCall, BaseProvider, HTTP + errors
@@ -149,9 +156,46 @@ Tools operate inside one **workspace** folder (the current directory, or `--work
 | 📁 `list_dir` | List folders and files with sizes (max 200 entries). |
 | 🔎 `search_files` | Glob search like `**/*.py` (max 200 results, skips dot-files). |
 | 🌐 `fetch_url` | Fetch an `http(s)` URL and return its text body (max 20 000 chars). |
+| 🧠 `list_skills` / `load_skill` | Only when skills are installed: list the catalogue, or load a skill's full `SKILL.md` body. |
+| 💾 `remember` / `remember_user` | Append a durable note to `MEMORY.md` (the agent) or `USER.md` (about you). |
 | 🐚 `run_command` | **Opt-in.** Run a shell command in the workspace, timeout 1–600 s (default 60). Returns exit code + stdout/stderr. Needs approval unless `--yes`. |
 
 Enable the shell tool with the `--allow-shell` flag, `HELIX_ALLOW_SHELL=true`, or `helix config set allow_shell true`. In `chat` you can toggle it live with `/shell on|off`.
+
+---
+
+## 🧠 Skills, memory & context
+
+Helix has a small, transparent learning loop — everything is plain Markdown you can read and edit.
+
+**Project context.** If the workspace has a `HELIX.md`, `AGENTS.md` or `.helix/context.md` file, its contents (up to 4000 characters) are added to the system prompt on every session — project conventions, commands, "always do X" rules.
+
+**Skills (agentskills.io standard).** A skill is one folder with one `SKILL.md` (front-matter `name` + `description`, then the instructions):
+
+```text
+.helix/skills/secure-code-review/SKILL.md     # created by `helix skills new`
+.claude/skills/secure-code-review/SKILL.md      # where DevSkills installs them
+~/.helix/skills/secure-code-review/SKILL.md     # shared across every project
+```
+
+```bash
+helix skills new secure-code-review --description "Use when reviewing code for security bugs"
+helix skills list
+helix skills show secure-code-review
+```
+
+The model gets a compact catalogue (`- name: description`) in its system prompt and calls the **`load_skill`** tool only when a task matches — the full process and its **"do not"** rules are then loaded on demand. `list_skills` lists them inside the agent loop too.
+
+**Memory.** Two durable notes files live under `~/.helix` and are shown to the model in every session:
+
+| File | Written by the tool | What belongs there |
+| :--- | :--- | :--- |
+| `MEMORY.md` | `remember` | The agent's own notes: decisions, how this project is deployed, pitfalls it hit |
+| `USER.md` | `remember_user` | Who you are: preferences, stack, timezone, what you're building |
+
+Notes are appended as `- [YYYY-MM-DD] …` lines (max 500 chars each) and read back up to 4000 characters per file. `helix memory` prints both files and their paths. Delete or edit lines in the files directly at any time — no database.
+
+> Skills and memory are prompt content, not sandboxed state: anything an agent writes with `remember` is fed back to the model, so review `MEMORY.md`/`USER.md` if you share them across projects.
 
 ---
 
@@ -180,6 +224,9 @@ Interactive REPL with the animated banner, spinner and typewriter replies.
 | Command | What it does |
 | :--- | :--- |
 | `/tools` | List tools the agent can call |
+| `/skills` | List installed Agent Skills (`SKILL.md`) |
+| `/undo` | Remove the last prompt and its replies |
+| `/retry` | Re-run the last prompt with the model |
 | `/provider NAME` | Switch provider — clears the conversation |
 | `/model NAME` | Switch model for the current provider |
 | `/shell on\|off` | Enable or disable the shell tool live |
@@ -203,6 +250,10 @@ Interactive REPL with the animated banner, spinner and typewriter replies.
 | `helix sessions show NAME` | Print a readable summary of a session |
 | `helix sessions export NAME` | Print the session as JSON |
 | `helix sessions delete NAME` | Delete a session |
+| `helix skills list` | List skills found in the workspace and `~/.helix/skills` |
+| `helix skills show NAME` | Print a skill's description, path and `SKILL.md` body |
+| `helix skills new NAME --description ...` | Scaffold `.helix/skills/NAME/SKILL.md` + an `examples/` folder |
+| `helix memory` | Show the `MEMORY.md` / `USER.md` notes and their paths |
 | `helix doctor [--ping]` | Check config, provider, key source, workspace and tools; `--ping` sends a tiny test request |
 | `helix version` | Print the version |
 
@@ -273,8 +324,9 @@ The suite is offline: provider tests subclass the adapters and capture the JSON 
 ## 🗺️ Roadmap
 
 - [ ] Streaming responses (SSE) for OpenAI-compatible, Anthropic and Gemini providers
-- [ ] Retry with backoff on 429 / 5xx provider errors
-- [ ] Per-run `--max-steps` and `--temperature` flags on `ask`
+- [x] Retry with backoff on 429 / 5xx provider errors
+- [x] Per-run `--max-steps` and `--temperature` flags on `ask`
+- [x] Skills (agentskills.io `SKILL.md`), persistent `MEMORY.md` / `USER.md` and project context files
 - [ ] Session pruning (`helix sessions prune --days N`)
 - [ ] Shell: optional `X-Forwarded-For` aware approval prompt & command preview
 - [ ] Custom tool plugins dropped into `.helix/tools/*.json` (with a `handlers` module)

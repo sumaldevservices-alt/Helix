@@ -18,6 +18,7 @@ from helix.config import (
     Settings,
     _coerce,
     config_path,
+    helix_home,
     load_settings,
     make_provider,
     mask_key,
@@ -25,12 +26,18 @@ from helix.config import (
     save_settings,
     sessions_dir,
 )
+from helix.memory import Memory
+from helix.prompt import build_system
 from helix.providers import PRESETS, Message, ProviderError, normalize_provider
 from helix.sessions import SessionError, SessionStore, message_to_dict
+from helix.skills import create_skill, discover
 from helix.tools import ToolRegistry
 
 HELP_LINES = [
     "/tools             list the tools the agent can call",
+    "/skills            list installed skills (SKILL.md)",
+    "/undo              remove the last prompt and its replies",
+    "/retry             re-run the last prompt",
     "/provider NAME     switch provider (clears the conversation)",
     "/model NAME        switch model",
     "/shell on|off      enable or disable the shell tool",
@@ -41,6 +48,19 @@ HELP_LINES = [
     "/help              show this help",
     "/exit              quit",
 ]
+
+
+def _strip_last_turn(messages: List[Message]):
+    """Drop the last user prompt and everything after it.
+
+    Returns ``(trimmed_messages, prompt_text)``; ``prompt_text`` is empty when
+    there is no user prompt left to undo or retry.
+    """
+    for index in range(len(messages) - 1, -1, -1):
+        message = messages[index]
+        if message.role == "user" and message.content and not message.tool_results:
+            return messages[:index], message.content
+    return [], ""
 
 
 def _provider_flags(parser: argparse.ArgumentParser):
@@ -75,9 +95,16 @@ def _build_agent(
         base_url=base_url,
     )
     provider_obj = make_provider(resolved, settings)
-    registry = ToolRegistry(workspace, allow_shell=settings.allow_shell)
+    home = helix_home()
+    memory = Memory(home)
+    skills = discover(workspace, home)
+    registry = ToolRegistry(
+        workspace, allow_shell=settings.allow_shell, skills=skills, memory=memory
+    )
     config = AgentConfig(
-        system=settings.system or DEFAULT_SYSTEM,
+        system=build_system(
+            settings.system or DEFAULT_SYSTEM, workspace, memory, skills
+        ),
         max_steps=settings.max_steps,
         max_tokens=settings.max_tokens,
         auto_approve=auto_approve,
@@ -113,6 +140,10 @@ def cmd_ask(args) -> int:
         settings.allow_shell = True
     if args.no_shell:
         settings.allow_shell = False
+    if getattr(args, "max_steps", None):
+        settings.max_steps = args.max_steps
+    if getattr(args, "temperature", None) is not None:
+        settings.temperature = args.temperature
     workspace = _workspace(args.workspace)
     if workspace is None:
         return 2
@@ -194,6 +225,10 @@ def cmd_chat(args) -> int:
     settings = load_settings()
     if args.allow_shell:
         settings.allow_shell = True
+    if getattr(args, "max_steps", None):
+        settings.max_steps = args.max_steps
+    if getattr(args, "temperature", None) is not None:
+        settings.temperature = args.temperature
     workspace = _workspace(args.workspace)
     if workspace is None:
         return 2
@@ -261,6 +296,34 @@ def cmd_chat(args) -> int:
                 tool = agent.registry.get(name)
                 flag = " (needs approval)" if tool and tool.needs_approval else ""
                 print(f"  {theme.paint(ui.CYAN, name)}{flag} — {tool.description if tool else ''}")
+            continue
+        if line == "/skills":
+            found = discover(workspace, helix_home())
+            if not found:
+                print("  no skills found (add .helix/skills/<name>/SKILL.md)")
+            for skill in found:
+                print(f"  {theme.paint(ui.CYAN, skill.name)} — {skill.description}")
+            continue
+        if line == "/undo":
+            trimmed, prompt_text = _strip_last_turn(messages)
+            if not prompt_text:
+                ui.warn("nothing to undo")
+                continue
+            messages = trimmed
+            ui.info(f"removed last turn: {prompt_text[:80]}")
+            continue
+        if line == "/retry":
+            trimmed, prompt_text = _strip_last_turn(messages)
+            if not prompt_text:
+                ui.warn("nothing to retry")
+                continue
+            messages = trimmed
+            ui.info(f"retrying: {prompt_text[:80]}")
+            try:
+                messages = agent.run(prompt_text, history=messages)
+            except KeyboardInterrupt:
+                print()
+                ui.warn("interrupted")
             continue
         if line == "/sessions":
             rows = store.list()
@@ -402,6 +465,63 @@ def cmd_chat(args) -> int:
         except SessionError:
             pass
     ui.info("bye ✦")
+    return 0
+
+
+def cmd_skills(args) -> int:
+    workspace = _workspace(args.workspace)
+    if workspace is None:
+        return 2
+    home = helix_home()
+    action = args.skills_command or "list"
+    if action == "list":
+        found = discover(workspace, home)
+        if not found:
+            print("No skills found. Looked in .helix/skills, .claude/skills and ~/.helix/skills.")
+            print('Create one with: helix skills new my-skill --description "Use when ..."')
+            return 0
+        for skill in found:
+            print(f"◆ {skill.name}")
+            print(f"  {skill.description}")
+            print(f"  {skill.path}")
+        return 0
+    if not args.name:
+        ui.error(f"usage: helix skills {action} NAME")
+        return 2
+    if action == "new":
+        folder = workspace / ".helix" / "skills" / args.name
+        try:
+            path = create_skill(folder, args.name, args.description or "Use when ...")
+        except ValueError as exc:
+            ui.error(str(exc))
+            return 2
+        print(f"Created {path}")
+        return 0
+    if action == "show":
+        found = {skill.name: skill for skill in discover(workspace, home)}
+        skill = found.get(args.name)
+        if skill is None:
+            ui.error(f"no such skill: {args.name}")
+            return 1
+        print(f"SKILL: {skill.name}")
+        print(f"description: {skill.description}")
+        print(f"path: {skill.path}")
+        print("-" * 60)
+        print(skill.body)
+        return 0
+    return 0
+
+
+def cmd_memory(args) -> int:
+    memory = Memory(helix_home())
+    print(f"memory file: {memory.memory_path}")
+    print(f"user file:   {memory.user_path}")
+    text = memory.prompt()
+    if not text:
+        print("No notes saved yet — ask the agent to remember something.")
+        return 0
+    print("-" * 60)
+    print(text)
     return 0
 
 
@@ -634,6 +754,8 @@ def main(argv=None) -> int:
     ask.add_argument("--allow-shell", action="store_true", help="Enable the shell tool")
     ask.add_argument("--no-shell", action="store_true", help="Disable the shell tool")
     ask.add_argument("--workspace", default=None, help="Workspace folder (default: cwd)")
+    ask.add_argument("--max-steps", type=int, default=None, help="Override max tool steps")
+    ask.add_argument("--temperature", type=float, default=None, help="Override temperature")
     _provider_flags(ask)
     ask.set_defaults(func=cmd_ask)
 
@@ -642,11 +764,25 @@ def main(argv=None) -> int:
     chat.add_argument("--yes", action="store_true", help="Auto-approve shell commands")
     chat.add_argument("--allow-shell", action="store_true", help="Enable the shell tool")
     chat.add_argument("--workspace", default=None, help="Workspace folder (default: cwd)")
+    chat.add_argument("--max-steps", type=int, default=None, help="Override max tool steps")
+    chat.add_argument("--temperature", type=float, default=None, help="Override temperature")
     _provider_flags(chat)
     chat.set_defaults(func=cmd_chat)
 
     providers = sub.add_parser("providers", help="List supported providers")
     providers.set_defaults(func=cmd_providers)
+
+    skills = sub.add_parser("skills", help="List, show or create Agent Skills (SKILL.md)")
+    skills.add_argument(
+        "skills_command", nargs="?", choices=["list", "show", "new"], default="list"
+    )
+    skills.add_argument("name", nargs="?", default=None)
+    skills.add_argument("--description", default="", help="Description for `skills new`")
+    skills.add_argument("--workspace", default=None, help="Workspace folder (default: cwd)")
+    skills.set_defaults(func=cmd_skills)
+
+    memory = sub.add_parser("memory", help="Show the persistent MEMORY.md and USER.md notes")
+    memory.set_defaults(func=cmd_memory)
 
     tools = sub.add_parser("tools", help="List available tools")
     tools.add_argument("--allow-shell", action="store_true", help="Include the shell tool")
