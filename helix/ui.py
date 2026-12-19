@@ -6,6 +6,7 @@ degrades gracefully when output is not a TTY or ``NO_COLOR`` is set.
 
 from __future__ import annotations
 
+import math
 import os
 import re
 import shutil
@@ -812,12 +813,33 @@ class StreamPrinter:
         self.text += delta
         self._at_line_start = delta.endswith("\n")
 
+    def _display_rows(self, text: str, cols: int) -> int:
+        rows = 0
+        body = text[:-1] if text.endswith("\n") else text
+        for line in body.split("\n"):
+            rows += max(1, math.ceil(len(line) / max(1, cols)))
+        return max(1, rows)
+
     def finish(self, turn_text: str = "") -> None:
         if not self.started:
             if turn_text:
                 print_assistant(turn_text, animate=False, theme=self.theme)
             return
-        if not self._at_line_start:
+        text = self.text or turn_text or ""
+        markdown = bool(re.search(
+            r"```|`[^`\n]+`|\*\*[^*\n]+\*\*|^#{1,3} |^\s*[-*] |^\s*\d+[.)] ", text, re.M
+        ))
+        if self.theme.enabled and markdown:
+            rows = self._display_rows(text, terminal_width())
+            up = rows if text.endswith("\n") else rows - 1
+            if up > 0:
+                sys.stdout.write(f"\033[{up}A")
+            sys.stdout.write("\033[J")
+            sys.stdout.flush()
+            width = max(24, min(terminal_width() - 2, 100))
+            for line in render_markdown(text, width, self.theme):
+                print(line)
+        elif not self._at_line_start:
             sys.stdout.write("\n")
             sys.stdout.flush()
         print(self.theme.paint(AMBER, "─" * 40))
