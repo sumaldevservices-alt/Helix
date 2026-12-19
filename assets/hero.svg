@@ -53,7 +53,7 @@
     </clipPath>
     <clipPath id="typeclip">
       <rect x="140" y="274" width="0" height="32">
-        <animate attributeName="width" from="0" to="600" dur="2.4s" begin="0.9s" fill="freeze"/>
+        <animate attributeName="width" from="0" to="820" dur="2.4s" begin="0.9s" fill="freeze"/>
       </rect>
     </clipPath>
   </defs>
