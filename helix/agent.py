@@ -7,7 +7,7 @@ import json
 from dataclasses import dataclass
 from typing import Callable, ContextManager, Dict, List, Optional, Tuple
 
-from helix.providers.base import BaseProvider, Message, ProviderError, ToolCall
+from helix.providers.base import BaseProvider, ImageData, Message, ProviderError, ToolCall
 from helix.tools import ToolRegistry
 
 
@@ -45,10 +45,11 @@ class Agent:
         prompt: str,
         history: Optional[List[Message]] = None,
         max_steps: Optional[int] = None,
+        images: Optional[List[ImageData]] = None,
     ) -> List[Message]:
         """Run one turn of the agent and return the whole message list."""
         messages: List[Message] = list(history or [])
-        messages.append(Message(role="user", content=prompt))
+        messages.append(Message(role="user", content=prompt, images=list(images or [])))
         limit = max(1, int(max_steps or self.config.max_steps))
 
         for _ in range(limit):

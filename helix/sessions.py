@@ -8,7 +8,7 @@ import time
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
-from helix.providers.base import Message, ToolCall
+from helix.providers.base import ImageData, Message, ToolCall
 
 NAME_RE = re.compile(r"^[A-Za-z0-9_.-]{1,64}$")
 
@@ -26,6 +26,10 @@ def message_to_dict(message: Message) -> Dict[str, Any]:
             for call in message.tool_calls
         ],
         "tool_results": list(message.tool_results),
+        "images": [
+            {"media_type": image.media_type, "data": image.data}
+            for image in message.images
+        ],
     }
 
 
@@ -42,11 +46,20 @@ def message_from_dict(data: Dict[str, Any]) -> Message:
         if isinstance(call, dict)
     ]
     results = [r for r in data.get("tool_results") or [] if isinstance(r, dict)]
+    images = [
+        ImageData(
+            media_type=str(image.get("media_type", "")),
+            data=str(image.get("data", "")),
+        )
+        for image in data.get("images") or []
+        if isinstance(image, dict)
+    ]
     return Message(
         role=str(data.get("role", "user")),
         content=str(data.get("content", "")),
         tool_calls=tool_calls,
         tool_results=results,
+        images=images,
     )
 
 

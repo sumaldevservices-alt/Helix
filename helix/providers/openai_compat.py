@@ -91,8 +91,25 @@ class OpenAICompatProvider(BaseProvider):
                             "content": result.get("content", ""),
                         }
                     )
-                if message.content:
-                    out.append({"role": "user", "content": message.content})
+                if message.content or message.images:
+                    if message.images:
+                        content: Any = []
+                        if message.content:
+                            content.append({"type": "text", "text": message.content})
+                        content.extend(
+                            {
+                                "type": "image_url",
+                                "image_url": {
+                                    "url": (
+                                        f"data:{image.media_type};base64,{image.data}"
+                                    )
+                                },
+                            }
+                            for image in message.images
+                        )
+                    else:
+                        content = message.content
+                    out.append({"role": "user", "content": content})
         return out
 
     @staticmethod

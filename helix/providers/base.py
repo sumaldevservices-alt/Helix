@@ -26,6 +26,14 @@ class ToolCall:
 
 
 @dataclass
+class ImageData:
+    """A base64-encoded image attachment for a user message."""
+
+    media_type: str
+    data: str
+
+
+@dataclass
 class Message:
     """Provider-agnostic conversation message."""
 
@@ -33,6 +41,7 @@ class Message:
     content: str = ""
     tool_calls: List[ToolCall] = field(default_factory=list)
     tool_results: List[Dict[str, Any]] = field(default_factory=list)
+    images: List[ImageData] = field(default_factory=list)
 
 
 @dataclass

@@ -80,6 +80,17 @@ class AnthropicProvider(BaseProvider):
                     )
                 if message.content:
                     blocks.append({"type": "text", "text": message.content})
+                for image in message.images:
+                    blocks.append(
+                        {
+                            "type": "image",
+                            "source": {
+                                "type": "base64",
+                                "media_type": image.media_type,
+                                "data": image.data,
+                            },
+                        }
+                    )
                 if blocks:
                     out.append({"role": "user", "content": blocks})
         return out

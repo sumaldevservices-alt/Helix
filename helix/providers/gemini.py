@@ -84,6 +84,15 @@ class GeminiProvider(BaseProvider):
                     )
                 if message.content:
                     parts.append({"text": message.content})
+                for image in message.images:
+                    parts.append(
+                        {
+                            "inlineData": {
+                                "mimeType": image.media_type,
+                                "data": image.data,
+                            }
+                        }
+                    )
                 if parts:
                     out.append({"role": "user", "parts": parts})
         return out

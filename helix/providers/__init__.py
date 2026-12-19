@@ -7,6 +7,7 @@ from typing import Dict, Optional
 from helix.providers.anthropic import AnthropicProvider
 from helix.providers.base import (
     BaseProvider,
+    ImageData,
     Message,
     ProviderError,
     ToolCall,
@@ -20,7 +21,7 @@ PRESETS: Dict[str, Dict[str, str]] = {
         "kind": "anthropic",
         "env": "ANTHROPIC_API_KEY",
         "base_url": "https://api.anthropic.com",
-        "model": "claude-sonnet-4-5",
+        "model": "claude-sonnet-5-5",
         "note": "Claude models via the Anthropic Messages API",
     },
     "openai": {
@@ -69,7 +70,7 @@ PRESETS: Dict[str, Dict[str, str]] = {
         "kind": "gemini",
         "env": "GEMINI_API_KEY",
         "base_url": "https://generativelanguage.googleapis.com",
-        "model": "gemini-1.5-flash",
+        "model": "gemini-3.5-flash-lite",
         "note": "Google Gemini models",
     },
     "ollama": {
@@ -152,6 +153,7 @@ __all__ = [
     "PRESETS",
     "ALIASES",
     "BaseProvider",
+    "ImageData",
     "Message",
     "ToolCall",
     "Turn",

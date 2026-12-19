@@ -11,11 +11,11 @@
 
 ## Quick install
 
-Helix is a source-run Python CLI: it does not install a global executable or change your `PATH`. You need Python 3.10 or newer and Git. Helix uses only Python's standard library, so there is no `pip install` step. Hosted models need a provider API key; Ollama can use a local model.
+Helix needs Python 3.10+ to run, but after a one-time install you can use the simple `helix` command—no need to type Python each time. It has no third-party runtime dependencies. Hosted models need a provider API key; Ollama can use a local model.
 
 ### macOS, Linux, or WSL2
 
-If Python or Git is missing, install them with your platform's package manager. Examples:
+Install Python 3.10+ and Git if needed. Examples:
 
 ```bash
 # macOS with Homebrew
@@ -26,33 +26,35 @@ sudo apt update
 sudo apt install git python3
 ```
 
-Check that `python3 --version` is 3.10 or newer, then clone Helix and run setup:
+Clone and install Helix once for your user:
 
 ```bash
 git clone https://github.com/sumaldevservices-alt/Helix.git
 cd Helix
 python3 --version
-python3 -m helix setup
+python3 -m pip install --user .
+helix
 ```
 
-Some older Linux releases ship Python versions below 3.10; install a newer Python release before continuing.
+The first bare `helix` command opens the setup wizard. After setup, bare `helix` starts chat; use `helix setup` any time to change providers. If your shell says `helix: command not found`, add Python's user scripts directory to `PATH` and reopen the terminal. Some older Linux releases ship Python below 3.10; install a newer release before continuing.
 
 ### Windows (PowerShell)
 
-Install [Python 3.10+](https://www.python.org/downloads/windows/) and [Git](https://git-scm.com/download/win) if they are not already installed. Then use the Python launcher:
+Install [Python 3.10+](https://www.python.org/downloads/windows/) and [Git](https://git-scm.com/download/win) if needed:
 
 ```powershell
 git clone https://github.com/sumaldevservices-alt/Helix.git
 Set-Location Helix
 py -3 --version
-py -3 -m helix setup
+py -3 -m pip install --user .
+helix
 ```
 
-If `py -3` is unavailable, use `python -m helix` when `python --version` reports Python 3.10 or newer.
+If Windows cannot find `helix`, add Python's user `Scripts` folder to `PATH` and reopen PowerShell. From the checkout, `py -3 -m helix` is a fallback.
 
 ### Android (Termux)
 
-Termux has no separate Helix installer, but the source can be run where Termux provides Python 3.10+:
+Termux instructions are not separately tested. Where Termux provides Python 3.10+ and pip, install and run Helix like this:
 
 ```bash
 pkg update
@@ -60,26 +62,21 @@ pkg install git python
 python --version
 git clone https://github.com/sumaldevservices-alt/Helix.git
 cd Helix
-python -m helix setup
+python -m pip install --user .
+helix
 ```
 
-Termux is not a separately tested target; shell commands and optional tools depend on the packages installed in your Termux environment.
+### Start chatting or use a command
 
-The setup wizard asks you to choose a provider and model, accepts the API key at a hidden prompt, and verifies the connection before saving settings. Run `setup` again whenever you want to change providers. Helix is distributed as Python source; it does not bundle `uv.exe` or another installer binary, and there is no shell-profile reload step.
-
-### Start a conversation
+After installation, the same short command works from any folder:
 
 ```bash
-python3 -m helix chat --session project-work
+helix                       # setup on first run; chat after setup
+helix setup                 # rerun the setup wizard
+helix chat --session project-work
 ```
 
-On Windows PowerShell:
-
-```powershell
-py -3 -m helix chat --session project-work
-```
-
-The current directory is the default workspace for file tools. Start Helix from your project folder, or pass `--workspace "/path/to/project"` to use a different one.
+The setup wizard asks you to choose a provider and model, accepts the API key at a hidden prompt, and verifies the connection before saving settings. The current directory is the default workspace for file tools. Start Helix from your project folder, or pass `--workspace "/path/to/project"` to use another one.
 
 ### Try a one-shot request without the wizard
 
@@ -87,13 +84,13 @@ For example, use OpenRouter by setting its key in your shell:
 
 ```bash
 export OPENROUTER_API_KEY="your-key"
-python3 -m helix ask \
+helix ask \
   --provider openrouter \
   --model openai/gpt-4o-mini \
   "Summarise this project"
 ```
 
-In PowerShell, set the key with `$env:OPENROUTER_API_KEY = "your-key"` and run the command with `py -3 -m helix`.
+In PowerShell, set the key with `$env:OPENROUTER_API_KEY = "your-key"` and run the command with `helix`.
 
 ## What Helix can do
 
@@ -129,7 +126,7 @@ flowchart LR
 
 ## Providers
 
-Run `python3 -m helix providers` to see the built-in presets and their current default models.
+Run `helix providers` to see the built-in presets and their current default models.
 
 ### Built-in presets
 
@@ -161,7 +158,7 @@ To use one, copy its base URL and model ID from that provider, then configure th
 
 ```bash
 export HELIX_API_KEY="your-provider-key"
-python3 -m helix ask \
+helix ask \
   --provider custom \
   --base-url "https://api.example.com/v1" \
   --model "provider/model-id" \
@@ -174,7 +171,7 @@ You can also choose a built-in provider and model directly:
 
 ```bash
 export OPENAI_API_KEY="your-key"
-python3 -m helix ask \
+helix ask \
   --provider openai \
   --model gpt-4o-mini \
   "Explain the main modules in this repository"
@@ -185,7 +182,7 @@ python3 -m helix ask \
 Use a vision-capable model and attach one or more local image files. Each file can be up to 7 MiB.
 
 ```bash
-python3 -m helix ask \
+helix ask \
   --provider openai --model gpt-4o-mini \
   --image ./photos/receipt.jpg \
   "Read the date and total from this receipt"
@@ -200,21 +197,21 @@ Supported formats are JPEG, PNG, GIF, and WebP. In interactive chat, use `/image
 Helix can discover Agent Skills stored as `SKILL.md` files. Browse the built-in catalog, inspect a skill, and install a skill or bundle into the current workspace:
 
 ```bash
-python3 -m helix skills catalog
-python3 -m helix skills catalog code-review
-python3 -m helix skills install code-review
-python3 -m helix skills install --bundle starter
-python3 -m helix skills list
+helix skills catalog
+helix skills catalog code-review
+helix skills install code-review
+helix skills install --bundle starter
+helix skills list
 ```
 
-Available bundles are `starter`, `engineering`, `research`, and `complete`. Helix validates skills before installation and does not replace an existing skill implicitly. To create a local skill, use `python3 -m helix skills new NAME --description "Use when ..."`.
+Available bundles are `starter`, `engineering`, `research`, and `complete`. Helix validates skills before installation and does not replace an existing skill implicitly. To create a local skill, use `helix skills new NAME --description "Use when ..."`.
 
 After some successful multi-tool tasks, Helix may offer to save a reusable procedure as an inactive draft. Review drafts and activate them explicitly:
 
 ```bash
-python3 -m helix skills drafts
-python3 -m helix skills drafts NAME
-python3 -m helix skills approve NAME
+helix skills drafts
+helix skills drafts NAME
+helix skills approve NAME
 ```
 
 Use `--replace` with `skills approve` only when you intend to replace an installed skill. Drafts do not affect the active skill set until approved.
@@ -226,14 +223,14 @@ Persistent notes are stored as plain Markdown under `~/.helix` (or `$HELIX_HOME`
 - `MEMORY.md` stores notes written by the agent with `remember`.
 - `USER.md` stores user preferences and facts written with `remember_user`.
 
-The agent can also read `HELIX.md`, `AGENTS.md`, and `.helix/context.md` from the workspace as project context. Use `python3 -m helix memory` to view the memory files and their locations.
+The agent can also read `HELIX.md`, `AGENTS.md`, and `.helix/context.md` from the workspace as project context. Use `helix memory` to view the memory files and their locations.
 
 ## Recurring jobs
 
 Create a recurring job to run a prompt through the configured provider and workspace:
 
 ```bash
-python3 -m helix jobs add workspace-review \
+helix jobs add workspace-review \
   --every 6h \
   --retries 3 \
   --retry-backoff 2m \
@@ -241,16 +238,16 @@ python3 -m helix jobs add workspace-review \
   --workspace /path/to/project \
   --prompt "Review recent changes and summarize important issues"
 
-python3 -m helix jobs list
-python3 -m helix scheduler
+helix jobs list
+helix scheduler
 ```
 
 Manage a job with `pause`, `resume`, `run`, `cancel`, `history`, or `remove`:
 
 ```bash
-python3 -m helix jobs pause workspace-review
-python3 -m helix jobs run workspace-review
-python3 -m helix jobs history workspace-review
+helix jobs pause workspace-review
+helix jobs run workspace-review
+helix jobs history workspace-review
 ```
 
 Intervals use positive integer seconds, minutes, hours, or days, such as `30s`, `15m`, `2h`, or `1d`. The first run is scheduled one interval after creation. Jobs and run history are stored under `~/.helix/jobs/`.
@@ -264,8 +261,8 @@ Intervals use positive integer seconds, minutes, hours, or days, such as `30s`, 
 Export definitions to JSON and import them on another host:
 
 ```bash
-python3 -m helix jobs export ./job-schedules.json
-python3 -m helix jobs import ./job-schedules.json
+helix jobs export ./job-schedules.json
+helix jobs import ./job-schedules.json
 ```
 
 Exports include schedule definitions, not run history or pending retry state. Imports validate definitions and workspace paths, and refuse name conflicts rather than overwriting existing schedules. The workspace paths in the file must exist on the host where schedules are imported.
@@ -277,9 +274,9 @@ The scheduler must remain running for jobs to fire. On Linux, configure it as a 
 Settings are stored in `~/.helix/config.json`; set `HELIX_HOME` to use another directory. Run the setup wizard or update individual settings from the CLI:
 
 ```bash
-python3 -m helix config set provider openai
-python3 -m helix config set model gpt-4o-mini
-python3 -m helix config
+helix config set provider openai
+helix config set model gpt-4o-mini
+helix config
 ```
 
 Environment variables can configure provider, model, API key, base URL, tool limits, temperature, system prompt, shell access, and terminal output. Provider-specific key variables are listed above. API keys are masked in `config` and `doctor` output. On POSIX systems, keys saved by the setup wizard are stored in a file restricted to the owner.
@@ -287,8 +284,8 @@ Environment variables can configure provider, model, API key, base URL, tool lim
 Check the current configuration and workspace with:
 
 ```bash
-python3 -m helix doctor
-python3 -m helix doctor --ping
+helix doctor
+helix doctor --ping
 ```
 
 `--ping` sends a small request to the configured provider.
@@ -332,11 +329,11 @@ The tests cover provider request and response handling, workspace tools and path
 
 | Symptom | What to check |
 | --- | --- |
-| `no API key set` | Set the environment variable for your provider, or run `python3 -m helix setup`. |
-| HTTP 401 / authentication failure | Confirm the key belongs to the selected provider; then run `python3 -m helix doctor --ping`. |
+| `no API key set` | Set the environment variable for your provider, or run `helix setup`. |
+| HTTP 401 / authentication failure | Confirm the key belongs to the selected provider; then run `helix doctor --ping`. |
 | Unknown model or rejected request | Use a model ID and parameters supported by that provider's endpoint. OpenAI-compatible services can differ. |
-| `python3` not found on Windows | Use `py -3 -m helix ...`, or `python -m helix ...` if Python 3.10+ is your default. |
-| Setup says it needs a terminal | Run `python3 -m helix setup` from an interactive terminal; the key prompt is intentionally hidden. |
+| Python not installed or `helix` not found | Python 3.10+ is required. On Windows, install Python and rerun the one-time install; if `helix` is not found, add Python's user `Scripts` folder to `PATH`. |
+| Setup says it needs a terminal | Run `helix setup` from an interactive terminal; the key prompt is intentionally hidden. |
 
 ## License
 

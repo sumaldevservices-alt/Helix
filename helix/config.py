@@ -115,10 +115,25 @@ def load_settings() -> Settings:
 
 def save_settings(settings: Settings) -> Path:
     path = config_path()
-    path.parent.mkdir(parents=True, exist_ok=True)
-    with open(path, "w", encoding="utf-8") as f:
-        json.dump(asdict(settings), f, indent=2)
-        f.write("\n")
+    path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+
+    if os.name == "posix":
+        fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        try:
+            os.fchmod(fd, 0o600)
+            with os.fdopen(fd, "w", encoding="utf-8") as f:
+                json.dump(asdict(settings), f, indent=2)
+                f.write("\n")
+        except BaseException:
+            try:
+                os.close(fd)
+            except OSError:
+                pass
+            raise
+    else:
+        with open(path, "w", encoding="utf-8") as f:
+            json.dump(asdict(settings), f, indent=2)
+            f.write("\n")
     return path
 
 

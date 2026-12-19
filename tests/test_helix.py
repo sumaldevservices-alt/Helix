@@ -1,25 +1,36 @@
 """Tests for Helix: providers, tools, the agent loop, sessions and config."""
 
+import io
 import json
 import os
+import signal
 import tempfile
+import threading
 import unittest
+from concurrent.futures import ALL_COMPLETED, wait as wait_for_futures
+from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
+from unittest.mock import Mock, patch
 
+from helix import cli
 from helix.agent import Agent, AgentConfig
 from helix.config import (
+    ENV_MAP,
     Settings,
     load_settings,
     make_provider,
     mask_key,
     resolve,
 )
+from helix.images import load_image
+from helix.jobs import JobError, JobRunner, JobStore, parse_interval, run_scheduler
 from helix.memory import Memory
 from helix.prompt import build_system
 from helix.providers import (
     PRESETS,
     AnthropicProvider,
     GeminiProvider,
+    ImageData,
     Message,
     OpenAICompatProvider,
     ProviderError,
@@ -29,7 +40,18 @@ from helix.providers import (
     normalize_provider,
 )
 from helix.sessions import SessionError, SessionStore
-from helix.skills import create_skill, discover
+from helix.skill_library import SKILL_BUNDLES, SKILL_LIBRARY
+from helix.skills import (
+    approve_skill_draft,
+    create_skill,
+    discover,
+    discard_skill_draft,
+    install_library_skills,
+    list_skill_drafts,
+    read_skill_draft,
+    save_skill_draft,
+    validate_skill_text,
+)
 from helix.tools import ToolRegistry
 
 
@@ -165,6 +187,25 @@ class OpenAICompatTest(unittest.TestCase):
         self.assertEqual(payload["messages"][3]["tool_call_id"], "c1")
         self.assertEqual(payload["tools"][0]["function"]["name"], "read_file")
 
+    def test_image_is_encoded_as_data_url(self):
+        provider = CapturingOpenAI(
+            {"choices": [{"message": {"content": "ok"}, "finish_reason": "stop"}]}
+        )
+        provider.complete(
+            [
+                Message(
+                    role="user",
+                    content="describe this",
+                    images=[ImageData("image/png", "aGVsbG8=")],
+                )
+            ]
+        )
+        content = provider.requests[0][2]["messages"][0]["content"]
+        self.assertEqual(content[0], {"type": "text", "text": "describe this"})
+        self.assertEqual(
+            content[1]["image_url"]["url"], "data:image/png;base64,aGVsbG8="
+        )
+
 
 class AnthropicTest(unittest.TestCase):
     def test_request_shape_and_parse(self):
@@ -226,6 +267,26 @@ class AnthropicTest(unittest.TestCase):
         self.assertEqual(last["role"], "user")
         self.assertEqual(last["content"][0]["type"], "tool_result")
         self.assertEqual(last["content"][0]["tool_use_id"], "toolu_1")
+
+    def test_image_uses_base64_source_block(self):
+        provider = CapturingAnthropic(
+            {"content": [{"type": "text", "text": "ok"}], "stop_reason": "end_turn"}
+        )
+        provider.complete(
+            [
+                Message(
+                    role="user",
+                    content="what is this?",
+                    images=[ImageData("image/jpeg", "abc")],
+                )
+            ]
+        )
+        image = provider.requests[0][2]["messages"][0]["content"][1]
+        self.assertEqual(image["type"], "image")
+        self.assertEqual(
+            image["source"],
+            {"type": "base64", "media_type": "image/jpeg", "data": "abc"},
+        )
 
 
 class GeminiTest(unittest.TestCase):
@@ -301,6 +362,41 @@ class GeminiTest(unittest.TestCase):
         self.assertEqual(
             last["parts"][0]["functionResponse"]["response"], {"result": "hello"}
         )
+
+    def test_image_uses_inline_data_part(self):
+        provider = CapturingGemini(
+            {"candidates": [{"content": {"parts": [{"text": "ok"}]}}]}
+        )
+        provider.complete(
+            [
+                Message(
+                    role="user",
+                    content="describe it",
+                    images=[ImageData("image/webp", "abc")],
+                )
+            ]
+        )
+        image = provider.requests[0][2]["contents"][0]["parts"][1]
+        self.assertEqual(
+            image, {"inlineData": {"mimeType": "image/webp", "data": "abc"}}
+        )
+
+
+class ImageInputTest(unittest.TestCase):
+    def test_load_image_encodes_supported_file(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "photo.PNG"
+            path.write_bytes(b"png-data")
+            image = load_image(str(path))
+        self.assertEqual(image.media_type, "image/png")
+        self.assertEqual(image.data, "cG5nLWRhdGE=")
+
+    def test_load_image_rejects_unsupported_file_type(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "photo.bmp"
+            path.write_bytes(b"image")
+            with self.assertRaisesRegex(ValueError, "unsupported image type"):
+                load_image(str(path))
 
 
 class ToolsTest(unittest.TestCase):
@@ -418,6 +514,16 @@ class AgentTest(unittest.TestCase):
         self.assertEqual(messages[-1].content, "done")
         self.assertEqual(len(provider.calls), 2)
 
+    def test_images_are_attached_to_the_user_message(self):
+        provider = FakeProvider([Turn(text="I see an image")])
+        agent = Agent(provider, self.registry, AgentConfig(max_steps=2))
+        image = ImageData("image/png", "cG5n")
+
+        messages = agent.run("describe it", images=[image])
+
+        self.assertEqual(messages[0].images, [image])
+        self.assertEqual(provider.calls[0]["messages"][0].images, [image])
+
     @unittest.skipIf(os.name == "nt", "POSIX shell commands")
     def test_shell_needs_approval(self):
         registry = ToolRegistry(self.workspace, allow_shell=True)
@@ -477,7 +583,11 @@ class SessionsTest(unittest.TestCase):
 
     def test_save_load_list_delete(self):
         messages = [
-            Message(role="user", content="hi"),
+            Message(
+                role="user",
+                content="hi",
+                images=[ImageData("image/png", "cG5n")],
+            ),
             Message(
                 role="assistant",
                 content="calling",
@@ -502,6 +612,8 @@ class SessionsTest(unittest.TestCase):
         loaded = self.store.load("demo")
         self.assertEqual(loaded["meta"]["provider"], "fake")
         self.assertEqual(len(loaded["messages"]), 4)
+        self.assertEqual(loaded["messages"][0].images[0].media_type, "image/png")
+        self.assertEqual(loaded["messages"][0].images[0].data, "cG5n")
         self.assertEqual(
             loaded["messages"][1].tool_calls[0].arguments, {"path": "a.txt"}
         )
@@ -596,6 +708,202 @@ class ConfigTest(unittest.TestCase):
         self.assertEqual(mask_key("sk-ant-1234567890"), "sk-a…7890")
 
 
+class SetupCommandTest(unittest.TestCase):
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.home = Path(self._tmp.name) / "home"
+        self.workspace = Path(self._tmp.name) / "workspace"
+        self.workspace.mkdir()
+        env_names = {"HELIX_HOME", *ENV_MAP.keys()}
+        env_names.update(preset.get("env", "") for preset in PRESETS.values())
+        env_names.discard("")
+        self._saved_env = {name: os.environ.get(name) for name in env_names}
+        for name in env_names:
+            os.environ.pop(name, None)
+        os.environ["HELIX_HOME"] = str(self.home)
+
+    def tearDown(self):
+        for name, value in self._saved_env.items():
+            if value is None:
+                os.environ.pop(name, None)
+            else:
+                os.environ[name] = value
+        self._tmp.cleanup()
+
+    def run_setup(self, provider, answers, api_key=""):
+        output = io.StringIO()
+        errors = io.StringIO()
+        stdin = Mock()
+        stdin.isatty.return_value = True
+        with (
+            patch("helix.cli.sys.stdin", stdin),
+            patch("builtins.input", side_effect=answers),
+            patch("helix.cli.getpass.getpass", return_value=api_key),
+            patch("helix.cli.make_provider", return_value=provider),
+            redirect_stdout(output),
+            redirect_stderr(errors),
+        ):
+            result = cli.cmd_setup(Mock(workspace=str(self.workspace)))
+        return result, output.getvalue(), errors.getvalue()
+
+    def test_setup_verifies_then_saves_key_safely_and_discovers_local_state(self):
+        skills = self.home / "skills" / "code-review"
+        skills.mkdir(parents=True)
+        (skills / "SKILL.md").write_text(
+            '---\nname: code-review\ndescription: "Review code"\n---\n',
+            encoding="utf-8",
+        )
+        (self.home / "MEMORY.md").write_text("private memory text", encoding="utf-8")
+        provider = Mock()
+        provider.complete.return_value = Turn(text="pong")
+
+        result, output, errors = self.run_setup(
+            provider, ["anthropic", "claude-test"], api_key="setup-secret"
+        )
+
+        self.assertEqual(result, 0, errors)
+        self.assertTrue((self.home / "config.json").is_file())
+        saved = json.loads((self.home / "config.json").read_text(encoding="utf-8"))
+        self.assertEqual(saved["provider"], "anthropic")
+        self.assertEqual(saved["model"], "claude-test")
+        self.assertEqual(saved["api_key"], "setup-secret")
+        if os.name == "posix":
+            self.assertEqual((self.home / "config.json").stat().st_mode & 0o777, 0o600)
+        self.assertIn("code-review", output)
+        self.assertIn("MEMORY.md: available", output)
+        self.assertIn("USER.md: not created yet", output)
+        self.assertNotIn("private memory text", output)
+        self.assertNotIn("setup-secret", output + errors)
+        provider.complete.assert_called_once()
+
+    def test_failed_connection_does_not_save_or_print_credentials(self):
+        provider = Mock()
+        provider.complete.side_effect = ProviderError("invalid key setup-secret", status=401)
+
+        result, output, errors = self.run_setup(
+            provider, ["anthropic", "claude-test"], api_key="setup-secret"
+        )
+
+        self.assertEqual(result, 1)
+        self.assertFalse((self.home / "config.json").exists())
+        self.assertNotIn("setup-secret", output + errors)
+        self.assertIn("HTTP 401", errors)
+
+    def test_setup_requires_a_terminal(self):
+        stdin = io.StringIO("")
+        output = io.StringIO()
+        errors = io.StringIO()
+        with patch("helix.cli.sys.stdin", stdin), redirect_stdout(output), redirect_stderr(errors):
+            result = cli.cmd_setup(Mock(workspace=str(self.workspace)))
+        self.assertEqual(result, 2)
+        self.assertIn("interactive terminal", errors.getvalue())
+
+
+class SkillLibraryTest(unittest.TestCase):
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.workspace = Path(self._tmp.name) / "workspace"
+        self.workspace.mkdir()
+        self.home = Path(self._tmp.name) / "home"
+
+    def tearDown(self):
+        self._tmp.cleanup()
+
+    def test_catalog_entries_are_valid_and_bundles_reference_known_skills(self):
+        self.assertGreaterEqual(len(SKILL_LIBRARY), 5)
+        for name, template in SKILL_LIBRARY.items():
+            parsed_name, description, body = validate_skill_text(
+                template.to_skill_md(), expected_name=name
+            )
+            self.assertEqual(parsed_name, name)
+            self.assertEqual(description, template.description)
+            self.assertTrue(body)
+            self.assertTrue(template.prerequisites)
+        for bundle in SKILL_BUNDLES.values():
+            self.assertTrue(bundle["skills"])
+            self.assertTrue(set(bundle["skills"]).issubset(SKILL_LIBRARY))
+
+    def test_install_single_skill_and_selected_bundle(self):
+        single = install_library_skills(["code-review"], self.workspace, self.home)
+        bundle_names = list(SKILL_BUNDLES["research"]["skills"])
+        bundled = install_library_skills(bundle_names, self.workspace, self.home)
+
+        self.assertEqual(len(single), 1)
+        self.assertEqual(len(bundled), len(bundle_names))
+        installed = {skill.name: skill for skill in discover(self.workspace, self.home)}
+        self.assertEqual(set(installed), {"code-review", *bundle_names})
+        for name in ["code-review", *bundle_names]:
+            parsed_name, _description, body = validate_skill_text(
+                installed[name].path.read_text(encoding="utf-8"), expected_name=name
+            )
+            self.assertEqual(parsed_name, name)
+            self.assertTrue(body)
+
+    def test_install_does_not_replace_a_local_skill(self):
+        local_folder = self.workspace / ".claude" / "skills" / "code-review"
+        local_folder.mkdir(parents=True)
+        path = local_folder / "SKILL.md"
+        original = "local skill instructions"
+        path.write_text(original, encoding="utf-8")
+
+        with self.assertRaisesRegex(ValueError, "already exists locally"):
+            install_library_skills(["code-review"], self.workspace, self.home)
+
+        self.assertEqual(path.read_text(encoding="utf-8"), original)
+        self.assertFalse((self.workspace / ".helix" / "skills").exists())
+
+    def test_cli_browses_inspects_installs_and_lists_library_skills(self):
+        def run_command(command, name=None, bundle=None):
+            output = io.StringIO()
+            errors = io.StringIO()
+            args = Mock(
+                workspace=str(self.workspace),
+                skills_command=command,
+                name=name,
+                bundle=bundle,
+                description="",
+            )
+            with (
+                patch("helix.cli.helix_home", return_value=self.home),
+                redirect_stdout(output),
+                redirect_stderr(errors),
+            ):
+                result = cli.cmd_skills(args)
+            return result, output.getvalue(), errors.getvalue()
+
+        result, catalog, _errors = run_command("catalog")
+        self.assertEqual(result, 0)
+        self.assertIn("web-research", catalog)
+        self.assertIn("prerequisites:", catalog)
+        self.assertIn("starter", catalog)
+
+        result, detail, _errors = run_command("catalog", name="web-research")
+        self.assertEqual(result, 0)
+        self.assertIn("authoritative web sources", detail)
+        self.assertIn("Install with: helix skills install web-research", detail)
+
+        result, installed, errors = run_command("install", bundle="research")
+        self.assertEqual(result, 0, errors)
+        self.assertIn("web-research", installed)
+        self.assertIn("decision-brief", installed)
+
+        result, listing, _errors = run_command("list")
+        self.assertEqual(result, 0)
+        self.assertIn("web-research", listing)
+        self.assertIn("decision-brief", listing)
+
+    def test_validator_rejects_malformed_skill_documents(self):
+        with self.assertRaisesRegex(ValueError, "begin with YAML"):
+            validate_skill_text("# missing front matter")
+        with self.assertRaisesRegex(ValueError, "description"):
+            validate_skill_text("---\nname: sample\n---\nInstructions")
+        with self.assertRaisesRegex(ValueError, "does not match"):
+            validate_skill_text(
+                "---\nname: other\ndescription: sample\n---\nInstructions",
+                expected_name="sample",
+            )
+
+
 class SkillsTest(unittest.TestCase):
     def setUp(self):
         self._tmp = tempfile.TemporaryDirectory()
@@ -642,6 +950,211 @@ class SkillsTest(unittest.TestCase):
             create_skill(folder, "my-skill", "again")
 
 
+class SkillLearningTest(unittest.TestCase):
+    SKILL_TEXT = (
+        "---\nname: reusable-workflow\n"
+        'description: "Use when following a repeatable workspace workflow"\n'
+        "---\n\n# Reusable workflow\n\n"
+        "## Process\n1. Inspect the relevant files.\n2. Verify the result.\n"
+    )
+
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.workspace = Path(self._tmp.name) / "workspace"
+        self.workspace.mkdir()
+        self.home = Path(self._tmp.name) / "home"
+
+    def tearDown(self):
+        self._tmp.cleanup()
+
+    def successful_messages(self):
+        return [
+            Message(
+                role="user",
+                content="task-private-prompt",
+                images=[ImageData("image/png", "private-image-base64")],
+            ),
+            Message(
+                role="assistant",
+                tool_calls=[
+                    ToolCall("c1", "read_file", {"path": "/private/project/key.txt"}),
+                    ToolCall("c2", "write_file", {"content": "private-tool-argument"}),
+                ],
+            ),
+            Message(
+                role="user",
+                tool_results=[
+                    {"tool_call_id": "c1", "content": "private-tool-output", "is_error": False},
+                    {"tool_call_id": "c2", "content": "private-tool-output", "is_error": False},
+                ],
+            ),
+            Message(role="assistant", content="task-private-final-response"),
+        ]
+
+    def test_suggestion_only_sends_tool_names_not_task_content_or_images(self):
+        provider = FakeProvider([Turn(text=self.SKILL_TEXT)])
+
+        suggestion = cli._skill_suggestion(provider, self.successful_messages())
+
+        self.assertEqual(suggestion, self.SKILL_TEXT)
+        sent = provider.calls[0]["messages"]
+        self.assertEqual(len(sent), 1)
+        self.assertIn("read_file", sent[0].content)
+        self.assertIn("write_file", sent[0].content)
+        for private_value in (
+            "task-private-prompt",
+            "private-image-base64",
+            "/private/project/key.txt",
+            "private-tool-argument",
+            "private-tool-output",
+            "task-private-final-response",
+        ):
+            self.assertNotIn(private_value, sent[0].content)
+        self.assertEqual(sent[0].images, [])
+
+    def test_failed_tools_and_provider_errors_do_not_generate_suggestions(self):
+        messages = self.successful_messages()
+        messages[2].tool_results[0]["is_error"] = True
+        provider = FakeProvider([])
+        self.assertIsNone(cli._skill_suggestion(provider, messages))
+        self.assertEqual(provider.calls, [])
+
+        messages = self.successful_messages()
+        messages[2].tool_results[0].update(
+            name="run_command", content="exit code 7\nfailed"
+        )
+        messages[1].tool_calls[0].name = "run_command"
+        provider = FakeProvider([])
+        self.assertIsNone(cli._skill_suggestion(provider, messages))
+        self.assertEqual(provider.calls, [])
+
+        messages = self.successful_messages()
+        messages[-1].content = "[provider error] unavailable"
+        provider = FakeProvider([])
+        self.assertIsNone(cli._skill_suggestion(provider, messages))
+        self.assertEqual(provider.calls, [])
+
+    def test_offer_saves_an_inactive_draft_only_after_confirmation(self):
+        provider = FakeProvider([Turn(text=self.SKILL_TEXT)])
+        agent = Agent(provider, ToolRegistry(self.workspace), AgentConfig())
+        output = io.StringIO()
+        with (
+            patch("helix.cli.helix_home", return_value=self.home),
+            patch("builtins.input", return_value="yes"),
+            redirect_stdout(output),
+        ):
+            cli._offer_skill_suggestion(agent, self.successful_messages())
+
+        self.assertEqual(list_skill_drafts(self.home), ["reusable-workflow"])
+        self.assertEqual(discover(self.workspace, self.home), [])
+        self.assertIn("helix skills approve reusable-workflow", output.getvalue())
+
+    def test_declining_a_suggestion_does_not_save_a_draft(self):
+        provider = FakeProvider([Turn(text=self.SKILL_TEXT)])
+        agent = Agent(provider, ToolRegistry(self.workspace), AgentConfig())
+        with (
+            patch("helix.cli.helix_home", return_value=self.home),
+            patch("builtins.input", return_value="no"),
+            redirect_stdout(io.StringIO()),
+        ):
+            cli._offer_skill_suggestion(agent, self.successful_messages())
+        self.assertEqual(list_skill_drafts(self.home), [])
+        self.assertEqual(discover(self.workspace, self.home), [])
+
+    def test_drafts_validate_review_and_require_explicit_replace(self):
+        draft = save_skill_draft(self.SKILL_TEXT, self.home)
+        self.assertEqual(list_skill_drafts(self.home), ["reusable-workflow"])
+        self.assertEqual(read_skill_draft("reusable-workflow", self.home), self.SKILL_TEXT)
+        if os.name == "posix":
+            self.assertEqual(draft.stat().st_mode & 0o777, 0o600)
+
+        active = approve_skill_draft("reusable-workflow", self.workspace, self.home)
+        original = active.read_text(encoding="utf-8")
+        self.assertEqual(discover(self.workspace, self.home)[0].name, "reusable-workflow")
+        self.assertEqual(list_skill_drafts(self.home), [])
+
+        replacement = self.SKILL_TEXT.replace("Inspect the relevant files.", "Map the relevant workflow.")
+        save_skill_draft(replacement, self.home)
+        with self.assertRaisesRegex(ValueError, "pass --replace"):
+            approve_skill_draft("reusable-workflow", self.workspace, self.home)
+        self.assertEqual(active.read_text(encoding="utf-8"), original)
+
+        replaced = approve_skill_draft(
+            "reusable-workflow", self.workspace, self.home, replace=True
+        )
+        self.assertEqual(replaced, active)
+        self.assertIn("Map the relevant workflow.", active.read_text(encoding="utf-8"))
+        self.assertEqual(list_skill_drafts(self.home), [])
+
+    def test_draft_validation_rejects_bad_or_credential_bearing_content(self):
+        with self.assertRaisesRegex(ValueError, "front matter"):
+            save_skill_draft("not a skill", self.home)
+        secret_skill = self.SKILL_TEXT.replace(
+            "Inspect the relevant files.", "api_key: abcdefghijklmnop"
+        )
+        with self.assertRaisesRegex(ValueError, "credential"):
+            save_skill_draft(secret_skill, self.home)
+        traversal_skill = self.SKILL_TEXT.replace("reusable-workflow", "..")
+        with self.assertRaisesRegex(ValueError, "skill name"):
+            save_skill_draft(traversal_skill, self.home)
+        self.assertEqual(list_skill_drafts(self.home), [])
+
+        save_skill_draft(self.SKILL_TEXT, self.home)
+        discard_skill_draft("reusable-workflow", self.home)
+        self.assertEqual(list_skill_drafts(self.home), [])
+
+    def test_cli_reviews_and_approves_a_draft(self):
+        save_skill_draft(self.SKILL_TEXT, self.home)
+        output = io.StringIO()
+        errors = io.StringIO()
+        with (
+            patch("helix.cli.helix_home", return_value=self.home),
+            redirect_stdout(output),
+            redirect_stderr(errors),
+        ):
+            result = cli.main(
+                ["skills", "drafts", "reusable-workflow", "--workspace", str(self.workspace)]
+            )
+        self.assertEqual(result, 0, errors.getvalue())
+        self.assertIn("# Reusable workflow", output.getvalue())
+
+        output = io.StringIO()
+        with (
+            patch("helix.cli.helix_home", return_value=self.home),
+            redirect_stdout(output),
+            redirect_stderr(errors),
+        ):
+            result = cli.main(
+                ["skills", "approve", "reusable-workflow", "--workspace", str(self.workspace)]
+            )
+        self.assertEqual(result, 0, errors.getvalue())
+        self.assertIn("Activated approved skill", output.getvalue())
+        self.assertEqual(discover(self.workspace, self.home)[0].name, "reusable-workflow")
+
+        replacement = self.SKILL_TEXT.replace("Inspect the relevant files.", "Map the relevant workflow.")
+        save_skill_draft(replacement, self.home)
+        active_path = self.workspace / ".helix" / "skills" / "reusable-workflow" / "SKILL.md"
+        original = active_path.read_text(encoding="utf-8")
+        errors = io.StringIO()
+        with (
+            patch("helix.cli.helix_home", return_value=self.home),
+            redirect_stderr(errors),
+        ):
+            result = cli.main(
+                ["skills", "approve", "reusable-workflow", "--workspace", str(self.workspace)]
+            )
+        self.assertEqual(result, 1)
+        self.assertIn("pass --replace", errors.getvalue())
+        self.assertEqual(active_path.read_text(encoding="utf-8"), original)
+
+        with patch("helix.cli.helix_home", return_value=self.home), redirect_stdout(io.StringIO()):
+            result = cli.main(
+                ["skills", "approve", "reusable-workflow", "--replace", "--workspace", str(self.workspace)]
+            )
+        self.assertEqual(result, 0)
+        self.assertIn("Map the relevant workflow.", active_path.read_text(encoding="utf-8"))
+
+
 class MemoryTest(unittest.TestCase):
     def setUp(self):
         self._tmp = tempfile.TemporaryDirectory()
@@ -678,6 +1191,602 @@ class MemoryTest(unittest.TestCase):
         self.assertIn("base system", system)
         self.assertIn("Run tests with pytest.", system)
         self.assertIn("tests use pytest", system)
+
+
+class JobsTest(unittest.TestCase):
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.home = Path(self._tmp.name) / "home"
+        self.workspace = Path(self._tmp.name) / "workspace"
+        self.workspace.mkdir()
+        self.store = JobStore(self.home)
+
+    def tearDown(self):
+        self._tmp.cleanup()
+
+    def test_interval_parser_and_persistent_job_controls(self):
+        self.assertEqual(parse_interval("30s"), 30)
+        self.assertEqual(parse_interval("15m"), 900)
+        self.assertEqual(parse_interval("2h"), 7200)
+        self.assertEqual(parse_interval("1d"), 86400)
+        with self.assertRaisesRegex(JobError, "interval"):
+            parse_interval("soon")
+        with self.assertRaisesRegex(JobError, "at least"):
+            parse_interval("0m")
+
+        created = self.store.add_job(
+            "daily-check", "Check the workspace", 3600, self.workspace
+        )
+        restored = JobStore(self.home)
+        self.assertEqual(restored.list_jobs()[0]["prompt"], "Check the workspace")
+        self.assertEqual(restored.list_jobs()[0]["every_seconds"], 3600)
+        self.assertTrue(created["enabled"])
+
+        restored.set_enabled("daily-check", False)
+        self.assertFalse(restored.get_job("daily-check")["enabled"])
+        restored.set_enabled("daily-check", True)
+        claim = restored._claim_run("daily-check", force=True)
+        run_id = claim["run_id"]
+        self.assertEqual(restored.request_cancel("daily-check"), run_id)
+        self.assertTrue(restored.cancel_requested("daily-check", run_id))
+        restored.finish_run("daily-check", run_id, "cancelled", "stopped")
+        history = restored.history("daily-check")
+        self.assertEqual(history[0]["status"], "cancelled")
+        self.assertEqual(history[0]["output"], "stopped")
+
+        restored.remove_job("daily-check")
+        self.assertEqual(restored.list_jobs(), [])
+        self.assertEqual(len(restored.history("daily-check")), 1)
+
+    def test_job_timeout_is_persisted_and_validated(self):
+        created = self.store.add_job(
+            "bounded", "Check the workspace", 3600, self.workspace,
+            timeout_seconds=parse_interval("2m"),
+        )
+        self.assertEqual(created["timeout_seconds"], 120)
+        self.assertEqual(JobStore(self.home).get_job("bounded")["timeout_seconds"], 120)
+
+        unlimited = self.store.add_job(
+            "unlimited", "Check the workspace", 3600, self.workspace
+        )
+        self.assertIsNone(unlimited["timeout_seconds"])
+        with self.assertRaisesRegex(JobError, "between 1 second and 30 days"):
+            self.store.add_job(
+                "too-short", "Prompt", 60, self.workspace, timeout_seconds=0
+            )
+        with self.assertRaisesRegex(JobError, "between 1 second and 30 days"):
+            self.store.add_job(
+                "too-long", "Prompt", 60, self.workspace,
+                timeout_seconds=30 * 86400 + 1,
+            )
+
+    def test_job_schedule_export_import_round_trips_definitions_only(self):
+        self.store.add_job(
+            "weekly-review", "Review the workspace", parse_interval("1d"),
+            self.workspace, max_retries=2,
+            retry_backoff_seconds=parse_interval("30s"),
+            timeout_seconds=parse_interval("5m"),
+        )
+        self.store.set_enabled("weekly-review", False)
+        run = self.store._claim_run("weekly-review", force=True)
+        self.store.finish_run("weekly-review", run["run_id"], "succeeded", "old output")
+
+        exported = self.store.export_definitions()
+        self.assertEqual(exported["format"], "helix-job-schedules")
+        self.assertEqual(exported["version"], 1)
+        self.assertEqual(
+            exported["jobs"][0],
+            {
+                "name": "weekly-review",
+                "prompt": "Review the workspace",
+                "workspace": str(self.workspace.resolve()),
+                "every": "1d",
+                "max_retries": 2,
+                "retry_backoff": "30s",
+                "timeout": "5m",
+                "enabled": False,
+            },
+        )
+
+        imported_store = JobStore(Path(self._tmp.name) / "destination")
+        imported = imported_store.import_definitions(exported)
+        self.assertEqual(len(imported), 1)
+        job = imported_store.get_job("weekly-review")
+        self.assertFalse(job["enabled"])
+        self.assertEqual(job["every_seconds"], 86400)
+        self.assertEqual(job["max_retries"], 2)
+        self.assertEqual(job["retry_backoff_seconds"], 30)
+        self.assertEqual(job["timeout_seconds"], 300)
+        self.assertIsNone(job["last_status"])
+        self.assertEqual(imported_store.history("weekly-review"), [])
+
+    def test_schedule_import_validates_fields_and_never_overwrites(self):
+        template = {
+            "format": "helix-job-schedules",
+            "version": 1,
+            "jobs": [
+                {
+                    "name": "safe-job",
+                    "prompt": "Run a check",
+                    "workspace": str(self.workspace),
+                    "every": "1h",
+                    "max_retries": 0,
+                    "retry_backoff": "1m",
+                    "timeout": None,
+                    "enabled": True,
+                }
+            ],
+        }
+        invalid_values = (
+            ("name", "not a valid name", "job name"),
+            ("every", "0m", "at least one second"),
+            ("prompt", "   ", "non-empty prompt"),
+            ("workspace", str(self.workspace / "missing"), "not a directory"),
+        )
+        for field, value, message in invalid_values:
+            with self.subTest(field=field):
+                payload = json.loads(json.dumps(template))
+                payload["jobs"][0][field] = value
+                with self.assertRaisesRegex(JobError, message):
+                    self.store.import_definitions(payload)
+        self.assertEqual(self.store.list_jobs(), [])
+
+        self.store.add_job("existing", "Keep this prompt", 3600, self.workspace)
+        payload = json.loads(json.dumps(template))
+        payload["jobs"].extend(
+            [
+                {
+                    **payload["jobs"][0],
+                    "name": "new-job",
+                },
+                {
+                    **payload["jobs"][0],
+                    "name": "existing",
+                    "prompt": "Do not replace this",
+                },
+            ]
+        )
+        with self.assertRaisesRegex(JobError, "already exist and were not changed"):
+            self.store.import_definitions(payload)
+        self.assertEqual(self.store.get_job("existing")["prompt"], "Keep this prompt")
+        with self.assertRaisesRegex(JobError, "no scheduled job"):
+            self.store.get_job("new-job")
+
+    def test_failed_attempts_retry_with_persistent_relationships(self):
+        self.store.add_job(
+            "retryable", "Check the workspace", 3600, self.workspace,
+            max_retries=2, retry_backoff_seconds=5,
+        )
+        with patch("helix.jobs.time.time", return_value=1000.0):
+            first = self.store._claim_run("retryable", force=True)
+            self.store.finish_run("retryable", first["run_id"], "failed", "first failure")
+        job = JobStore(self.home).get_job("retryable")
+        self.assertEqual(job["next_retry_at"], 1005.0)
+        self.assertEqual(job["retry_attempt"], 2)
+
+        with patch("helix.jobs.time.time", return_value=1004.0):
+            self.assertIsNone(JobStore(self.home)._claim_run("retryable", force=False))
+        with patch("helix.jobs.time.time", return_value=1005.0):
+            second = JobStore(self.home)._claim_run("retryable", force=False)
+            self.assertEqual(second["run_id"], second["job"]["active_run_id"])
+            self.assertEqual(second["job"]["active_attempt"], 2)
+            self.store.finish_run("retryable", second["run_id"], "failed", "second failure")
+        with patch("helix.jobs.time.time", return_value=1010.0):
+            third = self.store._claim_run("retryable", force=False)
+            self.assertEqual(third["job"]["active_attempt"], 3)
+            self.store.finish_run("retryable", third["run_id"], "failed", "third failure")
+
+        job = self.store.get_job("retryable")
+        self.assertIsNone(job["next_retry_at"])
+        self.assertIsNone(job["retry_attempt"])
+        attempts = {run["run_id"]: run for run in self.store.history("retryable")}
+        self.assertEqual(attempts[first["run_id"]]["attempt"], 1)
+        self.assertIsNone(attempts[first["run_id"]]["retry_of"])
+        self.assertEqual(attempts[second["run_id"]]["retry_of"], first["run_id"])
+        self.assertEqual(attempts[third["run_id"]]["retry_of"], second["run_id"])
+        self.assertEqual(attempts[first["run_id"]]["output"], "first failure")
+        self.assertEqual(attempts[second["run_id"]]["status"], "failed")
+        self.assertEqual(attempts[third["run_id"]]["output"], "third failure")
+
+    def test_successful_retry_clears_pending_retry_and_returns_to_schedule(self):
+        self.store.add_job(
+            "recoverable", "Check the workspace", 3600, self.workspace,
+            max_retries=1, retry_backoff_seconds=3,
+        )
+        with patch("helix.jobs.time.time", return_value=2000.0):
+            first = self.store._claim_run("recoverable", force=True)
+            self.store.finish_run("recoverable", first["run_id"], "failed", "temporary failure")
+        with patch("helix.jobs.time.time", return_value=2003.0):
+            retry = self.store._claim_run("recoverable", force=False)
+            self.store.finish_run("recoverable", retry["run_id"], "succeeded", "recovered")
+
+        job = self.store.get_job("recoverable")
+        self.assertIsNone(job["next_retry_at"])
+        self.assertEqual(job["next_run_at"], 5600.0)
+        attempts = {run["run_id"]: run for run in self.store.history("recoverable")}
+        self.assertEqual(attempts[retry["run_id"]]["retry_of"], first["run_id"])
+        self.assertEqual(attempts[retry["run_id"]]["output"], "recovered")
+
+    def test_retry_policy_limits_are_enforced(self):
+        with self.assertRaisesRegex(JobError, "between 0 and 10"):
+            self.store.add_job(
+                "too-many", "Prompt", 60, self.workspace, max_retries=11
+            )
+        with self.assertRaisesRegex(JobError, "between 1 second and 30 days"):
+            self.store.add_job(
+                "too-long", "Prompt", 60, self.workspace,
+                max_retries=1, retry_backoff_seconds=30 * 86400 + 1,
+            )
+
+    def test_scheduler_rejects_worker_limits_outside_supported_range(self):
+        with self.assertRaisesRegex(JobError, "worker limit must be between 1 and 32"):
+            run_scheduler(self.store, workers=33)
+
+    def test_scheduler_runs_jobs_concurrently_with_isolated_controls(self):
+        for name in ("alpha", "beta", "gamma"):
+            self.store.add_job(name, f"Run {name}", 3600, self.workspace)
+            with self.store._locked():
+                job = self.store._read_job_unlocked(name)
+                job["next_run_at"] = 0
+                self.store._write_job_unlocked(job)
+
+        state_lock = threading.Lock()
+        current_workers = 0
+        maximum_workers = 0
+        started = []
+        both_started = threading.Event()
+        let_beta_finish = threading.Event()
+
+        def fake_run_due(_runner, name):
+            nonlocal current_workers, maximum_workers
+            claim = self.store._claim_run(name, force=False)
+            if claim is None:
+                return None
+            run_id = claim["run_id"]
+            with state_lock:
+                started.append(name)
+                current_workers += 1
+                maximum_workers = max(maximum_workers, current_workers)
+                if current_workers == 2:
+                    both_started.set()
+            try:
+                while True:
+                    if self.store.cancel_requested(name, run_id):
+                        status, output = "cancelled", "cancel requested"
+                        break
+                    if name == "beta" and let_beta_finish.is_set():
+                        status, output = "succeeded", "finished while paused"
+                        break
+                    let_beta_finish.wait(0.01)
+                return self.store.finish_run(name, run_id, status, output)
+            finally:
+                with state_lock:
+                    current_workers -= 1
+
+        def coordinate_workers(futures, timeout, **_kwargs):
+            if not both_started.wait(timeout=2):
+                raise KeyboardInterrupt
+            self.store.request_cancel("alpha")
+            self.store.set_enabled("beta", False)
+            self.store.remove_job("gamma")
+            let_beta_finish.set()
+            done, pending = wait_for_futures(
+                futures, timeout=2, return_when=ALL_COMPLETED
+            )
+            if pending:
+                raise KeyboardInterrupt
+            return done, pending
+
+        with (
+            patch.object(JobRunner, "run_due", fake_run_due),
+            patch("helix.jobs.wait", side_effect=coordinate_workers),
+            patch("helix.jobs.time.sleep", side_effect=KeyboardInterrupt),
+            redirect_stdout(io.StringIO()),
+        ):
+            with self.assertRaises(KeyboardInterrupt):
+                run_scheduler(self.store, poll_interval=0.1, workers=2)
+
+        self.assertEqual(set(started), {"alpha", "beta"})
+        self.assertEqual(maximum_workers, 2)
+        self.assertEqual(self.store.history("alpha")[0]["status"], "cancelled")
+        self.assertEqual(self.store.history("beta")[0]["status"], "succeeded")
+        self.assertEqual(self.store.history("gamma"), [])
+        self.assertFalse(self.store.get_job("beta")["enabled"])
+        with self.assertRaisesRegex(JobError, "no scheduled job"):
+            self.store.get_job("gamma")
+
+    def test_runner_records_success_and_tool_failure(self):
+        payloads = [
+            {
+                "ok": True,
+                "messages": [{"role": "assistant", "content": "All done."}],
+            },
+            {
+                "ok": True,
+                "messages": [
+                    {
+                        "role": "user",
+                        "tool_results": [
+                            {"name": "read_file", "content": "missing", "is_error": True}
+                        ],
+                    },
+                    {"role": "assistant", "content": "Could not finish."},
+                ],
+            },
+        ]
+        commands = []
+
+        class FinishedWorker:
+            def __init__(self, command, **kwargs):
+                commands.append(command)
+                self.pid = os.getpid()
+                self.returncode = 0
+                kwargs["stdout"].write(json.dumps(payloads.pop(0)).encode("utf-8"))
+                kwargs["stdout"].flush()
+
+            def poll(self):
+                return self.returncode
+
+            def wait(self, timeout=None):
+                return self.returncode
+
+        self.store.add_job("good", "Run good task", 3600, self.workspace)
+        self.store.add_job("bad", "Run failing task", 3600, self.workspace)
+        with patch("helix.jobs.subprocess.Popen", side_effect=FinishedWorker):
+            good = JobRunner(self.store).run_now("good")
+            bad = JobRunner(self.store).run_now("bad")
+
+        self.assertEqual(good["status"], "succeeded")
+        self.assertEqual(good["output"], "All done.")
+        self.assertEqual(bad["status"], "failed")
+        self.assertEqual(bad["output"], "Could not finish.")
+        self.assertIn("--json", commands[0])
+        self.assertIn("--workspace", commands[0])
+        self.assertEqual(self.store.history("good")[0]["output"], "All done.")
+
+    def test_runner_honors_a_per_job_cancel_request(self):
+        self.store.add_job("active", "Long task", 3600, self.workspace)
+        store = self.store
+
+        class WaitingWorker:
+            def __init__(self, _command, **_kwargs):
+                self.pid = os.getpid()
+                self.returncode = None
+                self.requested = False
+
+            def poll(self):
+                if not self.requested:
+                    self.requested = True
+                    store.request_cancel("active")
+                return self.returncode
+
+            def terminate(self):
+                self.returncode = 0
+
+            def wait(self, timeout=None):
+                return self.returncode
+
+        with (
+            patch("helix.jobs.subprocess.Popen", side_effect=WaitingWorker),
+            patch.object(
+                JobRunner, "_terminate", staticmethod(lambda process: process.terminate())
+            ),
+        ):
+            run = JobRunner(self.store).run_now("active")
+
+        self.assertEqual(run["status"], "cancelled")
+        self.assertEqual(self.store.get_job("active")["active_run_id"], None)
+
+    def test_runner_marks_timed_out_runs_and_keeps_captured_output(self):
+        self.store.add_job(
+            "limited", "Long task", 3600, self.workspace,
+            max_retries=1, timeout_seconds=1,
+        )
+        store = self.store
+
+        class WaitingWorker:
+            def __init__(self, _command, **kwargs):
+                self.pid = 12345
+                self.returncode = None
+                kwargs["stdout"].write(b"partial captured output")
+                kwargs["stdout"].flush()
+
+            def poll(self):
+                return self.returncode
+
+            def terminate(self):
+                self.returncode = -signal.SIGTERM
+
+            def wait(self, timeout=None):
+                return self.returncode
+
+        with (
+            patch("helix.jobs.subprocess.Popen", side_effect=WaitingWorker),
+            patch.object(
+                JobRunner, "_terminate", staticmethod(lambda process: process.terminate())
+            ),
+            patch("helix.jobs.time.monotonic", side_effect=[10.0, 12.0]),
+        ):
+            run = JobRunner(self.store).run_now("limited")
+
+        self.assertEqual(run["status"], "timed_out")
+        self.assertIn("partial captured output", run["output"])
+        self.assertIn("Job timed out after 1s", run["output"])
+        self.assertEqual(self.store.history("limited")[0]["status"], "timed_out")
+        self.assertIsNone(self.store.get_job("limited")["active_run_id"])
+        self.assertIsNone(self.store.get_job("limited")["next_retry_at"])
+
+    def test_scheduler_continues_to_another_job_after_timeout(self):
+        for name in ("limited", "other"):
+            self.store.add_job(
+                name, f"Run {name}", 3600, self.workspace,
+                timeout_seconds=1 if name == "limited" else None,
+            )
+            with self.store._locked():
+                job = self.store._read_job_unlocked(name)
+                job["next_run_at"] = 0
+                self.store._write_job_unlocked(job)
+        dispatched = []
+
+        def finish_job(_runner, name):
+            claim = self.store._claim_run(name, force=False)
+            run = self.store.finish_run(
+                name, claim["run_id"],
+                "timed_out" if name == "limited" else "succeeded", name,
+            )
+            dispatched.append(name)
+            if name == "other":
+                raise KeyboardInterrupt
+            return run
+
+        with (
+            patch.object(JobRunner, "run_due", finish_job),
+            redirect_stdout(io.StringIO()),
+            self.assertRaises(KeyboardInterrupt),
+        ):
+            run_scheduler(self.store, poll_interval=0.1, workers=1)
+
+        self.assertEqual(dispatched, ["limited", "other"])
+        self.assertEqual(self.store.history("limited")[0]["status"], "timed_out")
+        self.assertEqual(self.store.history("other")[0]["status"], "succeeded")
+
+    @unittest.skipUnless(os.name == "posix", "POSIX process groups are required")
+    def test_termination_kills_remaining_process_group_after_leader_exits(self):
+        process = Mock()
+        process.pid = 12345
+        process.wait.return_value = 0
+        with (
+            patch("helix.jobs.os.killpg") as killpg,
+            patch.object(JobRunner, "_process_group_exists", return_value=True),
+            patch("helix.jobs.PROCESS_TERMINATE_GRACE_SECONDS", 0),
+        ):
+            JobRunner._terminate(process)
+
+        self.assertEqual(
+            [call.args for call in killpg.call_args_list],
+            [(process.pid, signal.SIGTERM), (process.pid, signal.SIGKILL)],
+        )
+
+    def test_scheduler_cli_accepts_worker_limit(self):
+        output = io.StringIO()
+        with (
+            patch("helix.cli.helix_home", return_value=self.home),
+            patch("helix.cli.run_scheduler", side_effect=KeyboardInterrupt) as scheduler,
+            redirect_stdout(output),
+        ):
+            self.assertEqual(cli.main(["scheduler", "--workers", "3"]), 0)
+        self.assertEqual(scheduler.call_args.args[1:], (2.0, 3))
+        self.assertIn("scheduler stopped", output.getvalue())
+
+    def test_cli_creates_lists_pauses_runs_and_removes_jobs(self):
+        output = io.StringIO()
+        errors = io.StringIO()
+        with (
+            patch("helix.cli.helix_home", return_value=self.home),
+            redirect_stdout(output),
+            redirect_stderr(errors),
+        ):
+            result = cli.main(
+                [
+                    "jobs", "add", "weekly", "--every", "1d", "--prompt", "Review files",
+                    "--workspace", str(self.workspace), "--retries", "2",
+                    "--retry-backoff", "30s", "--timeout", "5m",
+                ]
+            )
+        self.assertEqual(result, 0, errors.getvalue())
+        self.assertIn("Up to 2 retries", output.getvalue())
+        self.assertIn("Maximum run duration: 5m", output.getvalue())
+        self.assertIn("Keep it running with `helix scheduler`", output.getvalue())
+        self.assertEqual(JobStore(self.home).get_job("weekly")["max_retries"], 2)
+        self.assertEqual(JobStore(self.home).get_job("weekly")["timeout_seconds"], 300)
+
+        output = io.StringIO()
+        with (
+            patch("helix.cli.helix_home", return_value=self.home),
+            redirect_stdout(output),
+        ):
+            result = cli.main(["jobs", "list"])
+        self.assertEqual(result, 0)
+        self.assertIn("weekly", output.getvalue())
+        self.assertIn("1d", output.getvalue())
+        self.assertIn("TIMEOUT", output.getvalue())
+        self.assertIn("5m", output.getvalue())
+        self.assertIn("regular schedule at", output.getvalue())
+
+        retry_store = JobStore(self.home)
+        failed_attempt = retry_store._claim_run("weekly", force=True)
+        retry_store.finish_run(
+            "weekly", failed_attempt["run_id"], "failed", "synthetic failure"
+        )
+        output = io.StringIO()
+        with patch("helix.cli.helix_home", return_value=self.home), redirect_stdout(output):
+            self.assertEqual(cli.main(["jobs", "list"]), 0)
+        self.assertIn("retry attempt 2 at", output.getvalue())
+
+        output = io.StringIO()
+        with patch("helix.cli.helix_home", return_value=self.home), redirect_stdout(output):
+            self.assertEqual(cli.main(["jobs", "history", "weekly"]), 0)
+        self.assertIn("attempt 1", output.getvalue())
+        self.assertIn("synthetic failure", output.getvalue())
+
+        with patch("helix.cli.helix_home", return_value=self.home), redirect_stdout(io.StringIO()):
+            self.assertEqual(cli.main(["jobs", "pause", "weekly"]), 0)
+            self.assertFalse(JobStore(self.home).get_job("weekly")["enabled"])
+            self.assertEqual(cli.main(["jobs", "resume", "weekly"]), 0)
+            self.assertTrue(JobStore(self.home).get_job("weekly")["enabled"])
+            self.assertEqual(cli.main(["jobs", "remove", "weekly"]), 0)
+        self.assertEqual(JobStore(self.home).list_jobs(), [])
+
+    def test_cli_exports_and_imports_schedules_without_overwriting(self):
+        self.store.add_job(
+            "portable", "Review the workspace", 3600, self.workspace,
+            max_retries=1, retry_backoff_seconds=30, timeout_seconds=120,
+        )
+        bundle = Path(self._tmp.name) / "job-schedules.json"
+        output = io.StringIO()
+        errors = io.StringIO()
+        with (
+            patch("helix.cli.helix_home", return_value=self.home),
+            redirect_stdout(output),
+            redirect_stderr(errors),
+        ):
+            self.assertEqual(cli.main(["jobs", "export", str(bundle)]), 0, errors.getvalue())
+        exported = json.loads(bundle.read_text(encoding="utf-8"))
+        self.assertEqual(exported["jobs"][0]["timeout"], "2m")
+        if os.name == "posix":
+            self.assertEqual(bundle.stat().st_mode & 0o777, 0o600)
+        original_export = bundle.read_bytes()
+        errors = io.StringIO()
+        with (
+            patch("helix.cli.helix_home", return_value=self.home),
+            redirect_stderr(errors),
+        ):
+            self.assertEqual(cli.main(["jobs", "export", str(bundle)]), 1)
+        self.assertIn("File exists", errors.getvalue())
+        self.assertEqual(bundle.read_bytes(), original_export)
+
+        destination = Path(self._tmp.name) / "destination"
+        output = io.StringIO()
+        errors = io.StringIO()
+        with (
+            patch("helix.cli.helix_home", return_value=destination),
+            redirect_stdout(output),
+            redirect_stderr(errors),
+        ):
+            self.assertEqual(cli.main(["jobs", "import", str(bundle)]), 0, errors.getvalue())
+        imported_store = JobStore(destination)
+        self.assertEqual(imported_store.get_job("portable")["prompt"], "Review the workspace")
+
+        output = io.StringIO()
+        errors = io.StringIO()
+        with (
+            patch("helix.cli.helix_home", return_value=destination),
+            redirect_stdout(output),
+            redirect_stderr(errors),
+        ):
+            self.assertEqual(cli.main(["jobs", "import", str(bundle)]), 1)
+        self.assertIn("already exist", errors.getvalue())
+        self.assertEqual(imported_store.get_job("portable")["prompt"], "Review the workspace")
 
 
 class RetryTest(unittest.TestCase):
@@ -720,6 +1829,30 @@ class RetryTest(unittest.TestCase):
         with self.assertRaises(ProviderError):
             provider._post_json("http://x/v1/chat/completions", {}, {})
         self.assertEqual(provider.attempts, 1)
+
+
+class BareCommandTest(unittest.TestCase):
+    def test_bare_command_starts_setup_before_first_configuration(self):
+        output = io.StringIO()
+        with (
+            patch("helix.cli.config_path", return_value=Path("/missing/helix-config.json")),
+            patch("helix.cli.cmd_setup", return_value=0) as setup,
+            redirect_stdout(output),
+        ):
+            self.assertEqual(cli.main([]), 0)
+        setup.assert_called_once()
+
+    def test_bare_command_starts_chat_after_configuration(self):
+        with tempfile.TemporaryDirectory() as folder:
+            config = Path(folder) / "config.json"
+            config.touch()
+            with (
+                patch("helix.cli.config_path", return_value=config),
+                patch("helix.cli.cmd_chat", return_value=0) as chat,
+                redirect_stdout(io.StringIO()),
+            ):
+                self.assertEqual(cli.main([]), 0)
+        chat.assert_called_once()
 
 
 if __name__ == "__main__":
