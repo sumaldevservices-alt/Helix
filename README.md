@@ -3,11 +3,55 @@
 </p>
 
 <p align="center">
-  <a href="#quick-install">Install</a> ·
-  <a href="#providers">Providers</a> ·
-  <a href="#what-helix-can-do">Capabilities</a> ·
-  <a href="#recurring-jobs">Scheduled jobs</a>
+  <b>A multi-provider, tool-using AI agent for your terminal and your browser.</b><br>
+  Chat, edit files, search the web, delegate sub-tasks, connect MCP servers and schedule jobs —<br>
+  one install, zero third-party dependencies, plain Python 3.10+.
 </p>
+
+<p align="center">
+  <a href="#quick-install"><b>Install</b></a> ·
+  <a href="#web-ui"><b>Web UI</b></a> ·
+  <a href="#what-helix-can-do"><b>Capabilities</b></a> ·
+  <a href="#providers"><b>Providers</b></a> ·
+  <a href="#configuration"><b>Configuration</b></a>
+</p>
+
+<p align="center">
+  <img alt="Python 3.10+" src="https://img.shields.io/badge/python-3.10%2B-FFD700?style=flat-square&logo=python&logoColor=black">
+  <img alt="No dependencies" src="https://img.shields.io/badge/runtime%20dependencies-none-FFBF00?style=flat-square">
+  <img alt="Tests passing" src="https://img.shields.io/badge/tests-118%20passing-3DD68C?style=flat-square">
+  <img alt="License MIT" src="https://img.shields.io/badge/license-MIT-CD7F32?style=flat-square">
+  <img alt="Version 1.2.0" src="https://img.shields.io/badge/version-1.2.0-FFD700?style=flat-square">
+</p>
+
+Helix is a complete agent workspace in a single Python package. It runs as a polished terminal app **and** as a local browser UI, talks to every major provider (Anthropic, Gemini, OpenAI, OpenRouter, Groq, Mistral, DeepSeek, xAI, Ollama or any OpenAI-compatible endpoint), and ships with real tools — file editing, web search, URL fetching, sub-agents, MCP, memory, skills and recurring jobs — without a single dependency to install.
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/sumaldevservices-alt/Helix/main/install.sh | bash
+```
+
+---
+
+## Contents
+
+- [Quick install](#quick-install)
+- [Web UI](#web-ui)
+- [Terminal chat](#terminal-chat)
+- [What Helix can do](#what-helix-can-do)
+- [How it works](#how-it-works)
+- [Providers](#providers)
+- [Images](#images)
+- [Skills, memory, and project context](#skills-memory-and-project-context)
+- [Recurring jobs](#recurring-jobs)
+- [Streaming, sub-agents, MCP and search](#streaming-sub-agents-mcp-and-search)
+- [Configuration](#configuration)
+- [Docker](#docker)
+- [Tests](#tests)
+- [Safety and privacy](#safety-and-privacy)
+- [Troubleshooting](#troubleshooting)
+- [License](#license)
+
+---
 
 ## Quick install
 
@@ -60,7 +104,32 @@ On Windows use `py -3 -m pip install --user .` instead. If `helix` is not found,
 helix update                # updates the installer-managed copy in ~/.helix/app
 ```
 
-### Start chatting or use a command
+---
+
+## Web UI
+
+Helix also ships with a local browser interface — a zero-dependency HTTP server with the same gold-on-dark look as the terminal app.
+
+```bash
+helix web                                  # http://127.0.0.1:8765, opens your browser
+helix web --port 9000 --workspace ~/project
+```
+
+<p align="center">
+  <img src="assets/webui.png" alt="Helix web UI: sidebar with sessions, streamed answer with markdown and inline tool support" width="100%" />
+</p>
+
+- Answers stream to the browser over Server-Sent Events, with Markdown rendering (headings, lists, code blocks, tables, links).
+- Tool calls appear as inline cards with status, arguments and timing; click a card to see the full tool output.
+- Sessions from the terminal are listed in the sidebar — resume, switch, or delete them, or start a new chat.
+- Nothing is served from a CDN and nothing is sent anywhere except your configured provider; the UI is embedded in `helix/webui.py`.
+- Options: `--host`, `--port 0` (pick a free port), `--no-open`, `--workspace DIR`, `--allow-shell`, `--yes`, plus the same `--provider` / `--model` / `--base-url` flags as `helix ask`.
+
+> The web UI has no login screen. It binds to `127.0.0.1` by default; only change `--host` if you trust everyone who can reach that address.
+
+---
+
+## Terminal chat
 
 After installation, the same short command works from any folder:
 
@@ -71,6 +140,18 @@ helix chat --session project-work
 ```
 
 The setup wizard asks you to choose a provider and model, accepts the API key at a hidden prompt, and verifies the connection before saving settings. The current directory is the default workspace for file tools. Start Helix from your project folder, or pass `--workspace "/path/to/project"` to use another one.
+
+Inside chat:
+
+| Input | What it does |
+| --- | --- |
+| `@path/to/file` | Attach a workspace file to the next prompt |
+| `!command` | Run a shell command directly (when shell is enabled) |
+| `\` at end of line | Continue the prompt on the next line |
+| `/search QUERY` | Search every saved session |
+| `/compact` | Summarise older messages to free context |
+| `/image PATH` | Queue an image for the next prompt |
+| `/help` | Show all slash commands |
 
 ### Try a one-shot request without the wizard
 
@@ -86,14 +167,16 @@ helix ask \
 
 In PowerShell, set the key with `$env:OPENROUTER_API_KEY = "your-key"` and run the command with `helix`.
 
+---
+
 ## What Helix can do
 
 | Capability | Details |
 | --- | --- |
 | Hermes-style terminal UI | Gold-on-dark theme, hero banner, transcript rules, Markdown rendering, one-line tool rows with timing, live spinner and per-turn footer. |
+| Local web UI | `helix web` serves a browser chat with streaming answers, inline tool cards, Markdown and a session sidebar — no CDN, no build step. |
 | One-command installer | `install.sh` / `install.ps1` download Helix, add a `helix` launcher to PATH, launch setup and support `helix update`. |
 | Live streaming | Answers stream token by token from OpenAI-compatible, Anthropic and Gemini endpoints (`stream` setting, on by default). |
-| Input shortcuts | `@path` attaches workspace files, `!command` runs a shell command, and a trailing `\` continues a prompt on the next line. |
 | Multiple providers | Built-in options for Anthropic, Gemini, OpenAI, OpenRouter, Groq, Mistral, DeepSeek, xAI, and Ollama, plus other OpenAI-compatible APIs through `custom`. |
 | Workspace tools | Read, write, append, edit (`replace_in_file`), list and search files within the chosen workspace; search the web (`web_search`) and fetch text from HTTP(S) URLs. |
 | Sub-agents | `delegate_task` hands a self-contained side task to an isolated worker loop and returns only its report. |
@@ -108,23 +191,27 @@ In PowerShell, set the key with `$env:OPENROUTER_API_KEY = "your-key"` and run t
 | Scheduled jobs | Run recurring prompts with retries, timeouts, history, and concurrent workers. |
 | JSON output | Use `ask --json` for machine-readable output and scripts. |
 
+---
+
 ## How it works
 
 ```mermaid
 flowchart LR
-    CLI["Helix CLI"] --> AGENT["Agent loop"]
+    CLI["Helix CLI / Web UI"] --> AGENT["Agent loop"]
     AGENT --> MODEL["Configured model provider"]
     AGENT --> FILES["Workspace file and web tools"]
     AGENT --> STATE["Local sessions, skills, memory, and jobs"]
     AGENT -. "opt-in · approval required" .-> SHELL["Shell commands"]
 
-    classDef core fill:#17172b,stroke:#8b7cf6,color:#f8fafc,stroke-width:1.5px
-    classDef local fill:#10212a,stroke:#54c9d8,color:#e5f7fa,stroke-width:1px
+    classDef core fill:#17172b,stroke:#FFD700,color:#FFF8DC,stroke-width:1.5px
+    classDef local fill:#10212a,stroke:#CD7F32,color:#e5f7fa,stroke-width:1px
     classDef guarded fill:#241a20,stroke:#c47b88,color:#fae9ec,stroke-width:1px
     class CLI,AGENT core
     class MODEL,FILES,STATE local
     class SHELL guarded
 ```
+
+---
 
 ## Providers
 
@@ -179,6 +266,8 @@ helix ask \
   "Explain the main modules in this repository"
 ```
 
+---
+
 ## Images
 
 Use a vision-capable model and attach one or more local image files. Each file can be up to 7 MiB.
@@ -191,6 +280,8 @@ helix ask \
 ```
 
 Supported formats are JPEG, PNG, GIF, and WebP. In interactive chat, use `/image PATH` to queue an image for the next prompt; use `/image clear` to clear the queue. Image support depends on the provider endpoint and model.
+
+---
 
 ## Skills, memory, and project context
 
@@ -226,6 +317,8 @@ Persistent notes are stored as plain Markdown under `~/.helix` (or `$HELIX_HOME`
 - `USER.md` stores user preferences and facts written with `remember_user`.
 
 The agent can also read `HELIX.md`, `AGENTS.md`, and `.helix/context.md` from the workspace as project context. Use `helix memory` to view the memory files and their locations.
+
+---
 
 ## Recurring jobs
 
@@ -271,6 +364,8 @@ Exports include schedule definitions, not run history or pending retry state. Im
 
 The scheduler must remain running for jobs to fire. On Linux, configure it as a systemd service to start after reboot; on macOS or Windows, use the platform's service manager. The service needs the same provider configuration and a writable Helix home directory as your interactive shell.
 
+---
+
 ## Streaming, sub-agents, MCP and search
 
 Answers stream as they arrive for OpenAI-compatible, Anthropic and Gemini providers. Turn streaming off with `helix config set stream false` or `HELIX_STREAM=0` (for example in scripts that parse output).
@@ -307,6 +402,8 @@ helix gateway telegram
 
 The gateway token can also live under `gateway.telegram.token_env` or `gateway.telegram.token` in `config.json`.
 
+---
+
 ## Configuration
 
 Settings are stored in `~/.helix/config.json`; set `HELIX_HOME` to use another directory. Run the setup wizard or update individual settings from the CLI:
@@ -314,6 +411,7 @@ Settings are stored in `~/.helix/config.json`; set `HELIX_HOME` to use another d
 ```bash
 helix config set provider openai
 helix config set model gpt-4o-mini
+helix config set stream false
 helix config
 ```
 
@@ -327,6 +425,8 @@ helix doctor --ping
 ```
 
 `--ping` sends a small request to the configured provider.
+
+---
 
 ## Docker
 
@@ -343,6 +443,8 @@ docker run --rm -it \
 
 The container entry point is `python -m helix`. Mount the project at `/workspace` to use it as the workspace, and keep Helix state in the `helix-data` volume.
 
+---
+
 ## Tests
 
 Run the offline test suite from the repository root:
@@ -351,18 +453,23 @@ Run the offline test suite from the repository root:
 python3 -m unittest discover -s tests -v
 ```
 
-The tests cover provider request and response handling, live SSE streaming over a local HTTP server, workspace tools and path boundaries, agent tool loops, sessions and session search, context compaction, sub-agents, the MCP client, the Telegram gateway loop, and configuration. They do not make external network requests.
+The 118 tests cover provider request and response handling, live SSE streaming over a local HTTP server, workspace tools and path boundaries, agent tool loops, sessions and session search, context compaction, sub-agents, the MCP client, the Telegram gateway loop, the web UI (HTTP routes, SSE chat, sessions, `helix web`), and configuration. They do not make external network requests.
+
+---
 
 ## Safety and privacy
 
 - File tools resolve paths inside the selected workspace and reject paths that escape it.
 - The workspace boundary does not restrict shell commands. When enabled, `run_command` runs as your operating-system user and can access files that user can access.
 - Shell access is disabled by default. Commands require approval unless you explicitly use `--yes`.
+- The web UI binds to `127.0.0.1` and has no authentication; do not expose it to untrusted networks with `--host 0.0.0.0`.
 - Prompts and tool output are sent to the provider you selected. Helix does not send them to a separate Helix service.
 - Saved sessions are plain JSON and may contain prompts, model replies, tool output, and attached image data. Treat them as private conversation logs.
 - Images are sent to the configured provider as part of the request. Provider data handling depends on your account and that provider's terms.
 - `fetch_url` makes a plain HTTP(S) GET request to the URL you provide.
 - `web_search` sends your query to DuckDuckGo's HTML endpoint. MCP servers you configure run as local processes with the permissions of your user; only add servers you trust. The Telegram gateway sends your prompts to the provider you configured in Helix.
+
+---
 
 ## Troubleshooting
 
@@ -373,6 +480,9 @@ The tests cover provider request and response handling, live SSE streaming over 
 | Unknown model or rejected request | Use a model ID and parameters supported by that provider's endpoint. OpenAI-compatible services can differ. |
 | Python not installed or `helix` not found | Python 3.10+ is required. On Windows, install Python and rerun the one-time install; if `helix` is not found, add Python's user `Scripts` folder to `PATH`. |
 | Setup says it needs a terminal | Run `helix setup` from an interactive terminal; the key prompt is intentionally hidden. |
+| `helix web` says the address is in use | Pick another port: `helix web --port 0` (any free port) or `--port 9000`. |
+
+---
 
 ## License
 

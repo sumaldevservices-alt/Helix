@@ -16,7 +16,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import List, Optional
 
-from helix import __version__, ui
+from helix import __version__, ui, webui
 from helix.agent import Agent, AgentConfig, compact_history
 from helix.config import (
     CONFIG_KEYS,
@@ -1441,6 +1441,67 @@ def cmd_gateway(args) -> int:
     return 0
 
 
+def cmd_web(args) -> int:
+    """Serve the local browser UI (``helix web``)."""
+    settings = load_settings()
+    if getattr(args, "allow_shell", False):
+        settings.allow_shell = True
+    if getattr(args, "max_steps", None):
+        settings.max_steps = args.max_steps
+    if getattr(args, "temperature", None) is not None:
+        settings.temperature = args.temperature
+    workspace = _workspace(getattr(args, "workspace", None))
+    if workspace is None:
+        return 2
+    store = SessionStore(sessions_dir())
+    host = getattr(args, "host", None) or webui.DEFAULT_HOST
+    port = getattr(args, "port", None)
+    if port is None:
+        port = webui.DEFAULT_PORT
+
+    def factory():
+        return _build_agent(
+            settings,
+            workspace,
+            auto_approve=bool(getattr(args, "yes", False)),
+            interactive=False,
+            quiet=True,
+            provider=getattr(args, "provider", None),
+            model=getattr(args, "model", None),
+            api_key=getattr(args, "api_key", None),
+            base_url=getattr(args, "base_url", None),
+        )
+
+    app = webui.WebApp(factory, store, workspace, settings)
+    theme = ui.Theme()
+
+    def on_ready(url: str) -> None:
+        print()
+        print(theme.paint(ui.AMBER, f"  ☤ Helix web UI  {theme.paint(ui.GOLD, url, bold=True)}"))
+        print(theme.paint(ui.MUTED, f"  workspace: {workspace}"))
+        print(theme.paint(ui.MUTED, "  press Ctrl+C to stop the server"))
+        if settings.allow_shell and not getattr(args, "yes", False):
+            print(theme.paint(
+                ui.YELLOW,
+                "  shell tool is enabled but not auto-approved; restart with --yes to allow commands in the browser",
+            ))
+        print()
+
+    try:
+        webui.serve(
+            app,
+            host=host,
+            port=port,
+            open_browser=not getattr(args, "no_open", False),
+            on_ready=on_ready,
+        )
+    except OSError as exc:
+        ui.error(f"could not start web UI on {host}:{port}: {exc}")
+        return 1
+    ui.info("web UI stopped")
+    return 0
+
+
 def cmd_jobs(args) -> int:
     store = JobStore(helix_home())
     action = args.jobs_command or "list"
@@ -1956,6 +2017,21 @@ def main(argv=None) -> int:
         "--allow-shell", action="store_true", help="Enable the shell tool for chats"
     )
     gateway.set_defaults(func=cmd_gateway)
+
+    web = sub.add_parser("web", help="Start the local browser UI for Helix")
+    web.add_argument("--host", default=webui.DEFAULT_HOST, help="Bind address (default 127.0.0.1)")
+    web.add_argument(
+        "--port", type=int, default=webui.DEFAULT_PORT,
+        help=f"Port (default {webui.DEFAULT_PORT}; 0 picks a free port)",
+    )
+    web.add_argument("--no-open", action="store_true", help="Do not open a browser automatically")
+    web.add_argument("--yes", action="store_true", help="Auto-approve shell commands in the browser")
+    web.add_argument("--allow-shell", action="store_true", help="Enable the shell tool")
+    web.add_argument("--workspace", default=None, help="Workspace folder (default: cwd)")
+    web.add_argument("--max-steps", type=int, default=None, help="Override max tool steps")
+    web.add_argument("--temperature", type=float, default=None, help="Override temperature")
+    _provider_flags(web)
+    web.set_defaults(func=cmd_web)
 
     jobs = sub.add_parser("jobs", help="Create and manage scheduled agent jobs")
     jobs.add_argument(

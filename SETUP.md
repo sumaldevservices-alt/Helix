@@ -166,6 +166,18 @@ export TELEGRAM_BOT_TOKEN="123456:ABC..."
 helix gateway telegram
 ```
 
+### Open the browser UI
+
+Run Helix as a local web app with the same streaming answers, inline tool cards, Markdown rendering and saved sessions:
+
+```bash
+helix web                                   # http://127.0.0.1:8765, opens your browser
+helix web --port 9000 --workspace ~/project
+helix web --host 127.0.0.1 --no-open        # print the URL without launching a browser
+```
+
+The UI is served entirely from `helix/webui.py` (no CDN, no build step) and has no login screen; keep it on `127.0.0.1` unless you trust everyone who can reach the address.
+
 ### Schedule recurring jobs
 
 Create a persistent job and leave the scheduler running on the host:
