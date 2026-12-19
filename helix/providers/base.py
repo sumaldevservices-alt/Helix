@@ -1,0 +1,109 @@
+"""Common provider interface and message / turn types for Helix."""
+
+from __future__ import annotations
+
+import json
+import urllib.error
+import urllib.request
+from dataclasses import dataclass, field
+from typing import Any, Dict, List, Optional
+
+
+class ProviderError(Exception):
+    """Raised when a provider request fails or returns an unexpected payload."""
+
+    def __init__(self, message: str, status: Optional[int] = None):
+        super().__init__(message)
+        self.status = status
+
+
+@dataclass
+class ToolCall:
+    id: str
+    name: str
+    arguments: Dict[str, Any] = field(default_factory=dict)
+
+
+@dataclass
+class Message:
+    """Provider-agnostic conversation message."""
+
+    role: str  # "user" or "assistant"
+    content: str = ""
+    tool_calls: List[ToolCall] = field(default_factory=list)
+    tool_results: List[Dict[str, Any]] = field(default_factory=list)
+
+
+@dataclass
+class Turn:
+    """One assistant response."""
+
+    text: str
+    tool_calls: List[ToolCall] = field(default_factory=list)
+    stop_reason: str = "end_turn"  # end_turn | tool_use | max_tokens
+    usage: Dict[str, Any] = field(default_factory=dict)
+    raw: Optional[Dict[str, Any]] = None
+
+
+class BaseProvider:
+    name = "base"
+
+    def __init__(
+        self,
+        model: str,
+        api_key: str = "",
+        base_url: str = "",
+        timeout: float = 120.0,
+        max_tokens: int = 2048,
+        temperature: Optional[float] = 0.7,
+    ):
+        self.model = model
+        self.api_key = api_key
+        self.base_url = (base_url or "").rstrip("/")
+        self.timeout = timeout
+        self.max_tokens = max_tokens
+        self.temperature = temperature
+
+    def complete(
+        self,
+        messages: List[Message],
+        system: str = "",
+        tools: Optional[List[Dict[str, Any]]] = None,
+        max_tokens: Optional[int] = None,
+    ) -> Turn:
+        raise NotImplementedError
+
+    def _post_json(
+        self, url: str, headers: Dict[str, str], payload: Dict[str, Any]
+    ) -> Dict[str, Any]:
+        data = json.dumps(payload).encode("utf-8")
+        request = urllib.request.Request(
+            url,
+            data=data,
+            method="POST",
+            headers={"Content-Type": "application/json", **headers},
+        )
+        try:
+            with urllib.request.urlopen(request, timeout=self.timeout) as response:
+                body = response.read().decode("utf-8", "replace")
+        except urllib.error.HTTPError as exc:
+            detail = exc.read().decode("utf-8", "replace")[:500]
+            raise ProviderError(
+                f"{self.name} API error {exc.code}: {detail}", status=exc.code
+            )
+        except urllib.error.URLError as exc:
+            raise ProviderError(f"{self.name} network error: {exc.reason}")
+        try:
+            parsed = json.loads(body)
+        except json.JSONDecodeError:
+            raise ProviderError(f"{self.name} returned invalid JSON: {body[:300]}")
+        if not isinstance(parsed, dict):
+            raise ProviderError(f"{self.name} returned an unexpected payload")
+        error = parsed.get("error")
+        if error:
+            if isinstance(error, dict):
+                message = error.get("message") or json.dumps(error)[:300]
+            else:
+                message = str(error)
+            raise ProviderError(f"{self.name} API error: {str(message)[:300]}")
+        return parsed
