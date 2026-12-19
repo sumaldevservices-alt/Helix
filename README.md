@@ -1,6 +1,6 @@
 <div align="center">
 
-<img src="https://capsule-render.vercel.app/api?type=waving&color=gradient&customColorList=11,15,20,24,30&height=240&section=header&text=HELIX&fontSize=110&fontColor=ffffff&fontAlignY=36&desc=multi-provider%20AI%20agent%20%C2%B7%20tools%20%C2%B7%20sessions%20%C2%B7%20zero%20dependencies&descAlignY=62&descAlign=50&animation=twinkling" width="100%" alt="Helix banner" />
+<img src="https://raw.githubusercontent.com/sumaldevservices-alt/Helix/main/assets/hero.svg" width="100%" alt="Helix — multi-provider AI agent" />
 
 <a href="https://github.com/sumaldevservices-alt/Helix">
   <img src="https://readme-typing-svg.demolab.com?font=JetBrains+Mono&weight=600&size=22&duration=2800&pause=1000&color=C084FC&center=true&vCenter=true&width=720&lines=Anthropic+%C2%B7+OpenAI+%C2%B7+Gemini+%C2%B7+OpenRouter;Groq+%C2%B7+Mistral+%C2%B7+DeepSeek+%C2%B7+xAI+%C2%B7+Ollama;One+CLI+agent+with+file+%26+web+tools;Sessions+%C2%B7+approvals+%C2%B7+animated+terminal+UI;Pure+Python+stdlib+%E2%80%94+zero+dependencies" alt="Typing SVG" />
@@ -17,6 +17,12 @@
 
 <p><b>Helix is a big, dependency-free AI agent for your terminal: one CLI that talks to Anthropic, OpenAI, Gemini and every OpenAI-compatible API, calls tools in a sandboxed workspace, remembers sessions, asks before running shell commands — and does it all with animated colours, spinners and a typewriter reply.</b></p>
 
+</div>
+
+## 🖼️ Preview
+
+<div align="center">
+  <img src="https://raw.githubusercontent.com/sumaldevservices-alt/Helix/main/assets/demo.svg" width="100%" alt="Helix chat preview — a tool-using session" />
 </div>
 
 <img src="https://user-images.githubusercontent.com/74038190/212284100-561aa473-3905-4a80-b561-0d28506553ee.gif" width="100%" height="2" alt="Divider" />
@@ -330,6 +336,64 @@ The suite is offline: provider tests subclass the adapters and capture the JSON 
 - [ ] Session pruning (`helix sessions prune --days N`)
 - [ ] Shell: optional `X-Forwarded-For` aware approval prompt & command preview
 - [ ] Custom tool plugins dropped into `.helix/tools/*.json` (with a `handlers` module)
+
+---
+
+## 🍳 Recipes
+
+```bash
+# 1. Let it read a project's conventions, then run the tests
+python3 -m helix ask "read AGENTS.md, run the test suite and fix any failure" \
+  --allow-shell --session fix-tests
+
+# 2. Review a change set with the workspace tools
+python3 -m helix ask "read src/api.py and list the risky parts of the request parsing" \
+  --session review
+
+# 3. Save what it learned for later sessions
+python3 -m helix ask "remember our deploy flow: scripts/deploy.sh then systemctl restart app" \
+  --session deploy-check
+
+# 4. A local model — no API key, no network
+python3 -m helix ask --provider ollama --model llama3.1 "summarise HELIX.md"
+
+# 5. A clean JSON turn for scripts and CI
+python3 -m helix ask "list files" --json --yes | jq -r '.messages[-1].content'
+```
+
+---
+
+## ❓ FAQ
+
+<details>
+<summary><b>Does Helix send my files anywhere else?</b></summary>
+<br/>
+Only the conversation and tool output go to the provider you chose. File and web tools run locally; <code>fetch_url</code> goes to the URL you ask for.
+</details>
+
+<details>
+<summary><b>Which providers can I use?</b></summary>
+<br/>
+Anthropic, OpenAI, Google Gemini and every OpenAI-compatible endpoint (OpenRouter, Groq, Mistral, DeepSeek, xAI, Ollama, custom). Run <code>helix providers</code> for the full table.
+</details>
+
+<details>
+<summary><b>Can it run shell commands on its own?</b></summary>
+<br/>
+Only when you opt in with <code>--allow-shell</code>, and every command asks for approval unless you pass <code>--yes</code>. Without a tty, commands are declined.
+</details>
+
+<details>
+<summary><b>How do skills and memory work?</b></summary>
+<br/>
+They are plain Markdown files: <code>SKILL.md</code> skills and <code>MEMORY.md</code> / <code>USER.md</code> notes, injected into the system prompt. You can edit or delete them by hand at any time.
+</details>
+
+<details>
+<summary><b>Do I need any dependencies?</b></summary>
+<br/>
+No. Python 3.10+ and the standard library are enough — no SDKs, no virtual environment required.
+</details>
 
 ---
 

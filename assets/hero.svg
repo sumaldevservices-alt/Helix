@@ -1,0 +1,181 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="430" viewBox="0 0 1280 430">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1280" y2="430" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#060a15"/>
+      <stop offset="0.5" stop-color="#0b1020"/>
+      <stop offset="1" stop-color="#120a24"/>
+    </linearGradient>
+    <radialGradient id="g1" cx="0.5" cy="0.5" r="0.5">
+      <stop offset="0" stop-color="#a855f7" stop-opacity="0.55"/>
+      <stop offset="1" stop-color="#a855f7" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="g2" cx="0.5" cy="0.5" r="0.5">
+      <stop offset="0" stop-color="#22d3ee" stop-opacity="0.45"/>
+      <stop offset="1" stop-color="#22d3ee" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="g3" cx="0.5" cy="0.5" r="0.5">
+      <stop offset="0" stop-color="#ec4899" stop-opacity="0.45"/>
+      <stop offset="1" stop-color="#ec4899" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="word" x1="0" y1="0" x2="1280" y2="0" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#c084fc">
+        <animate attributeName="stop-color" values="#c084fc;#22d3ee;#f472b6;#c084fc" dur="9s" repeatCount="indefinite"/>
+      </stop>
+      <stop offset="0.5" stop-color="#f472b6">
+        <animate attributeName="stop-color" values="#f472b6;#a855f7;#22d3ee;#f472b6" dur="9s" repeatCount="indefinite"/>
+      </stop>
+      <stop offset="1" stop-color="#22d3ee">
+        <animate attributeName="stop-color" values="#22d3ee;#f472b6;#c084fc;#22d3ee" dur="9s" repeatCount="indefinite"/>
+      </stop>
+    </linearGradient>
+    <linearGradient id="line" x1="0" y1="0" x2="1280" y2="0" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#a855f7" stop-opacity="0"/>
+      <stop offset="0.5" stop-color="#22d3ee" stop-opacity="0.9"/>
+      <stop offset="0.85" stop-color="#ec4899" stop-opacity="0.9"/>
+      <stop offset="1" stop-color="#ec4899" stop-opacity="0"/>
+    </linearGradient>
+    <linearGradient id="shine" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0" stop-color="#ffffff" stop-opacity="0"/>
+      <stop offset="0.5" stop-color="#ffffff" stop-opacity="0.45"/>
+      <stop offset="1" stop-color="#ffffff" stop-opacity="0"/>
+    </linearGradient>
+    <filter id="blur40" x="-50%" y="-50%" width="200%" height="200%">
+      <feGaussianBlur stdDeviation="40"/>
+    </filter>
+    <filter id="blur10" x="-30%" y="-40%" width="160%" height="180%">
+      <feGaussianBlur stdDeviation="10"/>
+    </filter>
+    <clipPath id="frame">
+      <rect x="0" y="0" width="1280" height="430" rx="28"/>
+    </clipPath>
+    <clipPath id="cardclip">
+      <rect x="120" y="232" width="1040" height="168" rx="18"/>
+    </clipPath>
+    <clipPath id="typeclip">
+      <rect x="140" y="274" width="0" height="32">
+        <animate attributeName="width" from="0" to="600" dur="2.4s" begin="0.9s" fill="freeze"/>
+      </rect>
+    </clipPath>
+  </defs>
+
+  <g clip-path="url(#frame)">
+    <rect width="1280" height="430" fill="url(#bg)"/>
+
+    <g>
+      <animateTransform attributeName="transform" type="translate" values="0 0; 70 -30; 0 0" dur="13s" repeatCount="indefinite"/>
+      <ellipse cx="240" cy="120" rx="380" ry="240" fill="url(#g1)" filter="url(#blur40)">
+        <animate attributeName="opacity" values="0.7;1;0.7" dur="13s" repeatCount="indefinite"/>
+      </ellipse>
+    </g>
+    <g>
+      <animateTransform attributeName="transform" type="translate" values="0 0; -80 34; 0 0" dur="15s" repeatCount="indefinite"/>
+      <ellipse cx="1060" cy="110" rx="380" ry="240" fill="url(#g2)" filter="url(#blur40)">
+        <animate attributeName="opacity" values="0.65;0.95;0.65" dur="15s" repeatCount="indefinite"/>
+      </ellipse>
+    </g>
+    <g>
+      <animateTransform attributeName="transform" type="translate" values="0 0; 50 40; 0 0" dur="17s" repeatCount="indefinite"/>
+      <ellipse cx="700" cy="400" rx="460" ry="220" fill="url(#g3)" filter="url(#blur40)">
+        <animate attributeName="opacity" values="0.55;0.9;0.55" dur="17s" repeatCount="indefinite"/>
+      </ellipse>
+    </g>
+
+    <g stroke="#2b2350" stroke-width="1" opacity="0.32">
+      <path d="M0 76 H1280 M0 152 H1280 M0 228 H1280 M0 304 H1280 M0 380 H1280"/>
+      <path d="M80 0 V430 M240 0 V430 M400 0 V430 M560 0 V430 M720 0 V430 M880 0 V430 M1040 0 V430 M1200 0 V430"/>
+    </g>
+
+    <g transform="rotate(8 640 210)">
+      <rect x="-500" y="-120" width="260" height="620" fill="url(#shine)" opacity="0.2">
+        <animateTransform attributeName="transform" type="translate" from="0 0" to="2500 0" dur="8s" repeatCount="indefinite"/>
+      </rect>
+    </g>
+
+    <g fill="#e9d5ff">
+      <circle cx="180" cy="90" r="2.4">
+        <animate attributeName="opacity" values="0.2;1;0.2" dur="3s" repeatCount="indefinite"/>
+        <animate attributeName="r" values="1.6;2.8;1.6" dur="3s" repeatCount="indefinite"/>
+      </circle>
+      <circle cx="340" cy="300" r="1.8">
+        <animate attributeName="opacity" values="1;0.2;1" dur="3.6s" repeatCount="indefinite"/>
+        <animate attributeName="r" values="2.4;1.3;2.4" dur="3.6s" repeatCount="indefinite"/>
+      </circle>
+      <circle cx="990" cy="70" r="2.2">
+        <animate attributeName="opacity" values="0.2;1;0.2" dur="2.8s" begin="0.5s" repeatCount="indefinite"/>
+        <animate attributeName="r" values="1.5;2.6;1.5" dur="2.8s" begin="0.5s" repeatCount="indefinite"/>
+      </circle>
+      <circle cx="1150" cy="320" r="2.6">
+        <animate attributeName="opacity" values="1;0.2;1" dur="3.2s" begin="0.2s" repeatCount="indefinite"/>
+        <animate attributeName="r" values="2.8;1.6;2.8" dur="3.2s" begin="0.2s" repeatCount="indefinite"/>
+      </circle>
+      <circle cx="890" cy="180" r="1.5">
+        <animate attributeName="opacity" values="0.2;1;0.2" dur="2.6s" begin="1s" repeatCount="indefinite"/>
+      </circle>
+      <circle cx="420" cy="60" r="1.6">
+        <animate attributeName="opacity" values="1;0.25;1" dur="3s" begin="0.8s" repeatCount="indefinite"/>
+      </circle>
+    </g>
+
+    <g opacity="0">
+      <animate attributeName="opacity" values="0;1;1" keyTimes="0;0.5;1" dur="1.2s" begin="0.1s" fill="freeze"/>
+      <rect x="440" y="44" width="400" height="34" rx="17" fill="#a855f7" fill-opacity="0.10" stroke="#a855f7" stroke-opacity="0.55"/>
+      <circle cx="466" cy="61" r="4" fill="#22d3ee">
+        <animate attributeName="opacity" values="1;0.3;1" dur="2s" repeatCount="indefinite"/>
+        <animate attributeName="r" values="4;3;4" dur="2s" repeatCount="indefinite"/>
+      </circle>
+      <text x="484" y="66" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="12" letter-spacing="2.2" fill="#e9d5ff">MULTI-PROVIDER AI AGENT · OPEN SOURCE</text>
+    </g>
+
+    <text x="640" y="166" text-anchor="middle" font-family="'Segoe UI', -apple-system, BlinkMacSystemFont, Roboto, Arial, sans-serif" font-size="104" font-weight="900" letter-spacing="14" fill="#a855f7" filter="url(#blur10)">
+      HELIX
+      <animate attributeName="opacity" values="0.4;0.72;0.4" dur="5.5s" repeatCount="indefinite"/>
+    </text>
+    <g opacity="0">
+      <animate attributeName="opacity" values="0;1;1" keyTimes="0;0.5;1" dur="1.2s" begin="0.25s" fill="freeze"/>
+      <animateTransform attributeName="transform" type="translate" from="0 20" to="0 0" dur="1.2s" begin="0.25s" fill="freeze"/>
+      <text x="640" y="166" text-anchor="middle" font-family="'Segoe UI', -apple-system, BlinkMacSystemFont, Roboto, Arial, sans-serif" font-size="104" font-weight="900" letter-spacing="14" fill="url(#word)">HELIX</text>
+    </g>
+
+    <g opacity="0">
+      <animate attributeName="opacity" values="0;1;1" keyTimes="0;0.5;1" dur="1.2s" begin="0.5s" fill="freeze"/>
+      <text x="640" y="206" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="14" letter-spacing="1.2" fill="#9fb0d0">Anthropic · OpenAI · Gemini · OpenRouter · Groq · Mistral · DeepSeek · xAI · Ollama</text>
+    </g>
+
+    <g clip-path="url(#cardclip)">
+      <rect x="120" y="232" width="1040" height="168" fill="#0c1226"/>
+      <rect x="120" y="232" width="1040" height="34" fill="#121a38"/>
+      <line x1="120" y1="266" x2="1160" y2="266" stroke="#232c52" stroke-width="1"/>
+      <circle cx="148" cy="249" r="5.5" fill="#ff5f57"/>
+      <circle cx="168" cy="249" r="5.5" fill="#febc2e"/>
+      <circle cx="188" cy="249" r="5.5" fill="#28c840"/>
+      <text x="640" y="254" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="12" fill="#7d8bb3">helix ask — multi-provider agent · tools on</text>
+
+      <g clip-path="url(#typeclip)" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="16">
+        <text x="142" y="294"><tspan fill="#22d3ee">$</tspan><tspan fill="#e5e7eb"> helix ask "add retries to the provider calls" --allow-shell</tspan></text>
+      </g>
+
+      <g opacity="0" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="16">
+        <animate attributeName="opacity" values="0;1" dur="0.6s" begin="3.4s" fill="freeze"/>
+        <text x="142" y="326"><tspan fill="#22d3ee">◆ run_command</tspan><tspan fill="#8b98bd"> {"command": "pytest -q"}</tspan></text>
+      </g>
+      <g opacity="0" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="14">
+        <animate attributeName="opacity" values="0;1" dur="0.6s" begin="3.9s" fill="freeze"/>
+        <text x="142" y="352"><tspan fill="#34d399">✓ ok</tspan><tspan fill="#8b98bd"> · 1.8s</tspan></text>
+      </g>
+      <g opacity="0" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="16">
+        <animate attributeName="opacity" values="0;1" dur="0.6s" begin="4.4s" fill="freeze"/>
+        <text x="142" y="382"><tspan fill="#c084fc">✧ HELIX</tspan><tspan fill="#e9d5ff">  Retries added to providers/base.py — tests pass, 3 files changed.</tspan></text>
+      </g>
+    </g>
+    <rect x="120.5" y="232.5" width="1039" height="167" rx="18" fill="none" stroke="#312e81"/>
+
+    <rect x="0" y="424" width="1280" height="4" fill="url(#line)"/>
+    <g>
+      <rect x="-160" y="423" width="140" height="7" fill="#ffffff" opacity="0.8">
+        <animateTransform attributeName="transform" type="translate" from="0 0" to="1520 0" dur="4.6s" repeatCount="indefinite"/>
+      </rect>
+    </g>
+  </g>
+
+  <rect x="0.5" y="0.5" width="1279" height="429" rx="28" fill="none" stroke="#312e81" stroke-opacity="0.9"/>
+</svg>
