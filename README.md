@@ -1,27 +1,13 @@
 <p align="center">
-  <img src="assets/readme-banner.svg" alt="Helix: a workspace-aware AI agent for your terminal" width="100%" />
+  <img src="assets/readme-banner.svg" alt="Helix: a tool-using AI agent for your terminal workspace" width="100%" />
 </p>
 
 <p align="center">
-  <a href="#quick-start">Quick start</a> ·
+  <a href="#quick-start">Get started</a> ·
   <a href="#providers">Providers</a> ·
-  <a href="#recurring-jobs">Scheduled jobs</a> ·
-  <a href="#safety-and-privacy">Safety</a>
+  <a href="#what-helix-can-do">Capabilities</a> ·
+  <a href="#recurring-jobs">Scheduled jobs</a>
 </p>
-
-## Contents
-
-- [Quick start](#quick-start)
-- [What Helix can do](#what-helix-can-do)
-- [How it works](#how-it-works)
-- [Providers](#providers)
-- [Images](#images)
-- [Skills, memory, and project context](#skills-memory-and-project-context)
-- [Recurring jobs](#recurring-jobs)
-- [Configuration](#configuration)
-- [Docker](#docker)
-- [Tests](#tests)
-- [Safety and privacy](#safety-and-privacy)
 
 ## Quick start
 
@@ -49,7 +35,7 @@ For the full setup walkthrough, provider-key links, and troubleshooting, see [SE
 
 | Capability | Details |
 | --- | --- |
-| Multiple providers | Native Anthropic and Gemini APIs, plus OpenAI-compatible endpoints including OpenAI, OpenRouter, Groq, Mistral, DeepSeek, xAI, Ollama, and custom services. |
+| Multiple providers | Built-in options for Anthropic, Gemini, OpenAI, OpenRouter, Groq, Mistral, DeepSeek, xAI, and Ollama, plus other OpenAI-compatible APIs through `custom`. |
 | Workspace tools | Read, write, append, list, and search files within the chosen workspace; fetch text from HTTP(S) URLs. |
 | Optional shell | Shell commands are opt-in and approval-gated by default. |
 | Sessions | Save and resume conversations, inspect them, export them, or delete them. |
@@ -79,11 +65,13 @@ flowchart LR
 
 ## Providers
 
-Run `python3 -m helix providers` to see the provider presets and their current defaults.
+Run `python3 -m helix providers` to see the built-in presets and their current default models.
 
-| Provider | API key environment variable | API type |
+### Built-in presets
+
+| Provider | API key environment variable | API |
 | --- | --- | --- |
-| `anthropic` (`claude`) | `ANTHROPIC_API_KEY` | Anthropic Messages API |
+| `anthropic` (`claude`) | `ANTHROPIC_API_KEY` | Anthropic Messages |
 | `gemini` (`google`) | `GEMINI_API_KEY` | Gemini `generateContent` |
 | `openai` (`chatgpt`) | `OPENAI_API_KEY` | OpenAI Chat Completions |
 | `openrouter` | `OPENROUTER_API_KEY` | OpenAI-compatible |
@@ -91,10 +79,34 @@ Run `python3 -m helix providers` to see the provider presets and their current d
 | `mistral` | `MISTRAL_API_KEY` | OpenAI-compatible |
 | `deepseek` | `DEEPSEEK_API_KEY` | OpenAI-compatible |
 | `xai` | `XAI_API_KEY` | OpenAI-compatible |
-| `ollama` (`local`) | Not required | OpenAI-compatible local endpoint |
-| `custom` | `HELIX_API_KEY` | OpenAI-compatible custom endpoint |
+| `ollama` (`local`) | Not required | Local OpenAI-compatible endpoint |
+| `custom` | `HELIX_API_KEY` | Any compatible endpoint |
 
-Choose a provider and model for a request with `--provider` and `--model`:
+### More compatible endpoints
+
+Helix's `custom` provider can connect to other services that expose OpenAI-compatible Chat Completions APIs. Examples:
+
+| Service | Documentation |
+| --- | --- |
+| NVIDIA NIM | [OpenAI-compatible API](https://docs.nvidia.com/nim/large-language-models/reference/api-reference) |
+| Together AI | [OpenAI compatibility](https://docs.together.ai/docs/inference/openai-compatibility) |
+| Fireworks AI | [OpenAI compatibility](https://docs.fireworks.ai/tools-sdks/openai-compatibility) |
+| Cerebras | [OpenAI compatibility](https://inference-docs.cerebras.ai/resources/openai) |
+
+To use one, copy its base URL and model ID from that provider, then configure the generic connector:
+
+```bash
+export HELIX_API_KEY="your-provider-key"
+python3 -m helix ask \
+  --provider custom \
+  --base-url "https://api.example.com/v1" \
+  --model "provider/model-id" \
+  "Explain the main modules in this repository"
+```
+
+The custom adapter sends requests to `/chat/completions`. Endpoint and model support for function calling, images, and individual request parameters varies; choose a compatible model if you need those features. Ollama requires a running local server and a model available to that server.
+
+You can also choose a built-in provider and model directly:
 
 ```bash
 export OPENAI_API_KEY="your-key"
@@ -103,8 +115,6 @@ python3 -m helix ask \
   --model gpt-4o-mini \
   "Explain the main modules in this repository"
 ```
-
-For a custom OpenAI-compatible service, also pass `--base-url`. Ollama requires a running local server and a model available to that server.
 
 ## Images
 
